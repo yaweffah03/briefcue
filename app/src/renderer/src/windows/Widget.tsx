@@ -6,6 +6,7 @@ import { bubbles, turns, withLive } from '../../../shared/transcript'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown } from '../components/Icons'
 import type { Segment, TranscriptPartial, WidgetView } from '../../../shared/types'
+import { sourceParts, type CopilotAnswer, type CopilotState } from '../../../shared/liveBrief'
 import { formatElapsed } from '../../../shared/wave'
 import { t } from '../../../shared/i18n'
 import { RecordingPill } from '../components/RecordingPill'
@@ -90,6 +91,48 @@ function useWidgetView() {
   return view
 }
 
+/** how long a finished answer stays open on its own; a new question replaces it sooner */
+export const ANSWER_SHOWN_MS = 60_000
+
+/** The copilot's latest answer for this meeting, until it has been shown long enough or closed. */
+function useCopilotAnswer(meetingId: string): { answer: CopilotAnswer | null; close: () => void } {
+  const [state, setState] = useState<CopilotState | null>(null)
+  const [closed, setClosed] = useState(0)
+  useEffect(() => {
+    let alive = true
+    void window.yogurt.liveBrief.state(meetingId).then(value => { if (alive && value) setState(value) })
+    const off = window.yogurt.liveBrief.onState(value => { if (value.meetingId === meetingId) setState(value) })
+    return () => { alive = false; off() }
+  }, [meetingId])
+  const answer = state?.answer ?? null
+  useEffect(() => {
+    if (!answer || answer.status !== 'done') return
+    const timer = setTimeout(() => setClosed(answer.seq), ANSWER_SHOWN_MS)
+    return () => clearTimeout(timer)
+  }, [answer?.seq, answer?.status])
+  return { answer: answer && answer.seq !== closed ? answer : null, close: () => { if (answer) setClosed(answer.seq) } }
+}
+
+/** The answer above the transcript: the brief's passage at once, then the drafted answer as it is written. */
+function AnswerCard({ answer, close }: { answer: CopilotAnswer; close: () => void }) {
+  const first = answer.sources[0]
+  const cited = answer.draft ? answer.sources.find(source => answer.draft!.citations.includes(source.id)) ?? first : first
+  const quote = first ? sourceParts(first).text : ''
+  const drafted = answer.draft?.text ?? answer.writing
+  const label = cited ? sourceParts(cited).heading : ''
+  return <div className="widget-answer" role="status" aria-live="polite" data-testid="widget-answer" data-status={answer.status}>
+    <div className="widget-answer-head">
+      <p className="widget-answer-question" dir="auto">{answer.question}</p>
+      <button className="workspace-button widget-answer-close" aria-label={'Close answer'} onClick={close}>{'×'}</button>
+    </div>
+    {drafted ? <p className="widget-answer-text" data-testid="widget-answer-text" dir="auto">{drafted}</p>
+      : quote ? <blockquote className="widget-answer-quote" dir="auto">{quote}</blockquote>
+      : <p className="widget-answer-muted">{'No matching passage in the brief.'}</p>}
+    {answer.status === 'drafting' && !drafted && <p className="widget-answer-muted">{'Writing a short answer…'}</p>}
+    {cited && <p className="widget-answer-source">{answer.name} [{cited.id}]{label && ` · ${label}`}</p>}
+  </div>
+}
+
 /** One recording surface, with the transcript kept mounted between hovers. */
 export function Widget() {
   const view = useWidgetView()
@@ -99,20 +142,22 @@ export function Widget() {
 function Recording({ view }: { view: WidgetView }) {
   const time = useElapsed(view)
   const card = useRef<HTMLDivElement>(null)
-  const hover = useWidgetMorph(card, !!view.note, time)
+  const copilot = useCopilotAnswer(view.meetingId)
+  // a new answer opens the recorder and keeps it open, like a warning, until it is closed or has been read
+  const hover = useWidgetMorph(card, !!view.note || !!copilot.answer, time)
   const press = useDragOrClick(() => window.yogurt.widget.open(), hover)
   return <RecordingPill ref={card} time={time} warning={!!view.note} data-testid="widget" data-kind="recording" data-open={hover.open} role="group" tabIndex={0}
     className="widget-morph" {...press}
     onMouseMove={e => hover.pointer(e.clientX, e.clientY)}
     onMouseLeave={() => hover.pointer(-1, -1)}
     aria-label={t('Open {title}', { title: view.title })} title={view.note?.text ?? t('Recording {title}', { title: view.title })}>
-    <Preview view={view} open={hover.open} />
+    <Preview view={view} open={hover.open} copilot={copilot} />
   </RecordingPill>
 }
 
 const RECENT_LINES = 80
 
-function Preview({ view, open }: { view: WidgetView; open: boolean }) {
+function Preview({ view, open, copilot }: { view: WidgetView; open: boolean; copilot: ReturnType<typeof useCopilotAnswer> }) {
   const [lines, setLines] = useState<Array<Omit<Segment, 'id'>>>([])
   const [parts, setParts] = useState<Record<string, TranscriptPartial>>({})
   const [loaded, setLoaded] = useState(false)
@@ -192,6 +237,7 @@ function Preview({ view, open }: { view: WidgetView; open: boolean }) {
   const note = view.note
   const permission = widgetSettings(note)
   return <div data-testid="widget-preview" className="widget-preview" role="region" aria-label={t('Live transcript')} inert={!open} aria-hidden={!open}>
+    {copilot.answer && <AnswerCard answer={copilot.answer} close={copilot.close} />}
     {note && <div className="widget-preview-warning" role="status">
       <p data-testid="widget-note" data-tone={note.tone}>{note.text}</p>
       {permission && <button className="workspace-button widget-settings" onClick={() => { void window.yogurt.permissions.open(permission) }}>{t('Open Settings')}</button>}

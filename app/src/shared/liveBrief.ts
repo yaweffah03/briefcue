@@ -6,6 +6,19 @@ export type BriefDraft = { text: string; citations: number[] }
 export type SavedBriefAnswer = Pick<BriefAnswer, 'question' | 'name' | 'sources'> & { id: number; draft: BriefDraft | null }
 export type BriefUpload = 'saved' | 'cancelled' | 'unsupported' | 'empty' | 'too-large' | 'failed'
 
+/**
+ * The copilot's latest answer in a meeting, as the main window and the floating widget show it. writing: the draft as
+ * the model writes it (not yet checked for citations); draft: the checked answer, once done.
+ */
+export type CopilotAnswer = Pick<BriefAnswer, 'question' | 'name' | 'sources' | 'entryId'> & {
+  seq: number
+  status: 'drafting' | 'done'
+  writing: string
+  draft: BriefDraft | null
+}
+/** detected: the latest question heard, answered or not (auto off) */
+export type CopilotState = { meetingId: string; auto: boolean; detected: string; answer: CopilotAnswer | null }
+
 export const MAX_BRIEF_QUESTION = 500
 
 const HEADING_LINE = /^[ \t]{0,3}(#{1,6})[ \t]+(.+?)(?:[ \t]+#+)?[ \t]*$/u
@@ -21,6 +34,39 @@ export function sourceParts(source: BriefSource): { heading: string; text: strin
   const legacy: string[] = []
   while (lines.length > 1 && headingLine(lines[0])) legacy.push(headingLine(lines.shift()!)!.text)
   return { heading: [source.heading, ...legacy].filter(Boolean).join(' › '), text: lines.join('\n').trim() }
+}
+
+const SENTENCE = /[^.!?。！？]+[.!?。！？]*/gu
+// English and French: a question word, an auxiliary before who it asks about, or a request for information
+const ASKS = new RegExp('^(?:' + [
+  "what(?:'s|s)?", 'when', 'where', 'who(?:se|m)?', 'why', 'how', 'which',
+  "(?:is|are|was|were|do|does|did|can|could|would|will|should|shall|may|have|has|isn't|aren't|don't|doesn't|didn't|won't|can't)\\s+(?:you|we|they|i|it|he|she|there|this|that|these|those|the|our|your|my|a|an|any|anyone|someone|everyone)",
+  'tell\\s+(?:me|us)', '(?:walk|talk|take)\\s+(?:me|us)\\s+through', 'explain', 'remind\\s+(?:me|us)', 'give\\s+(?:me|us)', 'any\\s+(?:update|news|idea)',
+  "qu['’]est-ce", 'que\\s+(?:faut|sont|font|pensez|veut)', 'quel(?:le)?s?', 'comment', 'combien', 'pourquoi', 'quand', 'où', 'qui',
+  'est-ce\\s+que', '(?:pouvez|pourriez|avez|êtes|savez|voulez)-vous', '(?:peux|as|es|sais|veux)-tu', 'y\\s+a-t-il', 'parlez-moi', 'dites-moi', 'expliquez',
+].join('|') + ')(?=[\\s,]|$)', 'iu')
+// "What I mean is…", "How we did it was…": a question word opening a statement
+// …and "Do it now", "Do this first": an order
+const STATEMENT = /^(?:(?:what|how|why|when|where)\s+(?:i|we)\s+(?:mean|meant|think|thought|said|say|want|did|do)\b|do\s+(?:it|this|that)(?:\s+(?:now|first|again|later|today|please))*[.!]?$)/iu
+
+/** a sentence ending on one of these was cut off mid-phrase ("And what about the"): its end is still coming */
+const UNFINISHED = /\b(?:the|a|an|of|to|for|and|or|with|about|in|on|at|from|our|your|my|is|are|de|la|le|les|du|des|et|ou|pour|à|avec|sur|un|une)$/iu
+/** "And", "So", "Okay, so": how spoken questions often start */
+const FILLER = /^(?:(?:and|so|but|ok|okay|well|also|alright|right|now|then|et|alors|mais|donc|bon|d'accord)[\s,]+)+/iu
+
+/**
+ * The question in a finished line of speech, even without a question mark (speech-to-text often leaves it out): the
+ * last sentence that ends in one, or opens like a question or a request for information.
+ */
+export function detectQuestion(text: string): string | undefined {
+  const sentences = (text.match(SENTENCE) ?? []).map(s => s.trim()).filter(Boolean)
+  for (const sentence of sentences.reverse()) {
+    const words = sentence.replace(/[.!?。！？]+$/u, '').split(/\s+/u)
+    if (sentence.length < 8 || words.length < 3 || UNFINISHED.test(sentence)) continue
+    const opening = sentence.replace(FILLER, '')
+    if (/[?？]$/u.test(sentence) || (ASKS.test(opening) && !STATEMENT.test(opening))) return sentence.slice(0, MAX_BRIEF_QUESTION)
+  }
+  return undefined
 }
 
 /** Wait for punctuation in volatile speech before treating it as a question. */

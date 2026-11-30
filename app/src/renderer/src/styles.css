@@ -202,6 +202,14 @@ html.widget, .widget-pill[data-illustration] { --pill:#232326;--pill-ink:#F7F7FA
 [dir=rtl] .widget-preview-latest { translate:50% 0; }
 .widget-preview-warning { flex:none;margin:0 8px 12px 0;padding:10px 12px;border-radius:10px;background:#FFFFFF06;font-size:12px;line-height:18px; }
 .widget-settings { display:flex;margin-top:10px; }
+/* the copilot's answer: above the transcript, read at a glance during a call */
+.widget-answer { flex:none;max-height:220px;overflow-y:auto;margin:0 8px 12px 0;padding:10px 12px;border-radius:10px;background:#FFFFFF0D;font-size:13px;line-height:19px; }
+.widget-answer-head { display:flex;align-items:flex-start;justify-content:space-between;gap:8px; }
+.widget-answer-question { font-size:12px;line-height:18px;opacity:.7;overflow-wrap:anywhere; }
+.widget-answer-close { flex:none;width:22px;height:22px;padding:0;justify-content:center;font-size:15px;line-height:1; }
+.widget-answer-text { margin-top:6px;font-weight:500;overflow-wrap:anywhere; }
+.widget-answer-quote { margin:6px 0 0;padding-inline-start:8px;border-inline-start:2px solid #FFFFFF26;overflow-wrap:anywhere; }
+.widget-answer-muted, .widget-answer-source { margin-top:6px;font-size:11px;line-height:16px;opacity:.6;overflow-wrap:anywhere; }
 .widget-preview .page-loading { --control:#FFFFFF14; }
 
 /* ---- the note screen ---- */

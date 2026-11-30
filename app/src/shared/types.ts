@@ -1,4 +1,4 @@
-import type { BriefAnswer, BriefDraft, BriefSettings, BriefUpload } from './liveBrief'
+import type { BriefSettings, BriefUpload, CopilotAnswer, CopilotState } from './liveBrief'
 import type { CompanionStatus } from './companion'
 import type { MeterPacket } from './speechWave'
 import type { AudioUploadFile, AudioUploadStatus } from './audioUpload'
@@ -81,8 +81,12 @@ export type YogurtApi = {
     upload(id: string): Promise<BriefUpload>
     remove(id: string): Promise<boolean>
     setZone(id: string, zone: string | null): Promise<boolean>
-    ask(id: string, question: string, live: string): Promise<BriefAnswer | null>
-    draft(id: string, entryId: number, live: string): Promise<BriefDraft | null>
+    /** a typed question; the answer then comes as copilot state, with its draft as it is written */
+    ask(id: string, question: string, live?: string): Promise<CopilotAnswer | null>
+    state(id: string): Promise<CopilotState | null>
+    onState(cb: (state: CopilotState) => void): () => void
+    /** answer questions heard in the meeting */
+    setAuto(id: string, on: boolean): Promise<boolean>
   }
   meetings: {
     /** consumes the initial recording reminder once, never on Resume */

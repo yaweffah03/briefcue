@@ -41,6 +41,15 @@ for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { 
       await expect(answer.locator('blockquote').first()).toContainText(fact)
       await expect(answer).toContainText('launch.md [1]')
       if (drafts) await expect(answer.getByText(fact + ' [1]', { exact: true })).toBeVisible({ timeout: 10_000 })
+      // the floating recorder shows the same answer, whatever window is in front
+      await expect.poll(() => app.windows().some(p => p.url().includes('#widget'))).toBe(true)
+      const widget = app.windows().find(p => p.url().includes('#widget'))!
+      const card = widget.getByTestId('widget-answer')
+      await expect(card).toContainText('Can we go over the launch plan for next week?', { timeout: 10_000 })
+      await expect(card).toContainText('launch.md [1]')
+      if (drafts) await expect(card.getByTestId('widget-answer-text')).toHaveText(fact + ' [1]', { timeout: 10_000 })
+      else await expect(card).toContainText(fact)
+      await widget.locator('.widget-morph').screenshot({ path: info.outputPath('widget-answer.png') })
       await page.locator('.live-brief').screenshot({ path: info.outputPath('meeting-copilot.png') })
       const question = page.getByRole('textbox', { name: 'Ask the brief' })
       await question.fill('What does it say about the weather?')

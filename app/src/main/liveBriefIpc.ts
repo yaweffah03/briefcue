@@ -1,9 +1,10 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import { open } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
-import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefAnswer, type BriefDraft, type BriefUpload } from '../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefUpload, type CopilotAnswer, type CopilotState } from '../shared/liveBrief'
 import { draftBriefAnswer, describeDraft } from './briefDraft'
 import { createBriefSearch } from './briefSearch'
+import { createCopilot } from './copilot'
 import type { Embedder } from './library/embedder'
 import { isId } from './ipcArgs'
 import type { Store } from './store'
@@ -36,6 +37,10 @@ async function readBrief(path: string) {
 
 export function hookLiveBrief(d: {
   window: () => BrowserWindow | null | undefined
+  /** the floating widget's page: it shows answers and can close them */
+  isWidget: (sender: Electron.WebContents) => boolean
+  /** every window that shows the copilot */
+  send: (state: CopilotState) => void
   store: Store
   active: (id: string) => boolean
   /** why drafted answers are off on this computer (quotes only), or undefined when they are on */
@@ -48,21 +53,41 @@ export function hookLiveBrief(d: {
 }) {
   const { store } = d
   const search = createBriefSearch({ embedder: d.embedder })
-  /** meetings whose log already says why there are no drafts */
-  const toldOff = new Set<string>()
+  /** the log already says why there are no drafts */
+  let toldOff = false
   let choosing = false
-  let drafting = false
   const known = (id: unknown): id is string => {
     const meeting = isId(id) ? store.meeting(id) : undefined
     return !!meeting && meeting.trashedAt == null
   }
-  const recentSpeech = (id: string, live: unknown) => {
-    const partial = typeof live === 'string' ? live.slice(-700) : ''
+  const main = (sender: Electron.WebContents) => sender === d.window()?.webContents
+  const recentSpeech = (id: string, live: string) => {
     const recent = store.segments(id, { last: 8 }).map(segment => segment.text).join('\n').slice(-1800)
-    return [recent, partial].filter(Boolean).join('\n')
+    return [recent, live.slice(-700)].filter(Boolean).join('\n')
   }
+  const copilot = createCopilot({
+    brief: id => { const row = store.liveBrief(id); return row?.name && row.text ? { name: row.name, text: row.text } : undefined },
+    find: (id, text, question, recent) => search.find(id, text, question, recent),
+    save: (id, answer) => store.saveBriefAnswer(id, answer),
+    savedDraft: (id, entryId) => store.briefAnswers(id, entryId)[0]?.draft ?? null,
+    saveDraft: (id, entryId, draft) => store.setBriefAnswerDraft(id, entryId, draft),
+    active: d.active,
+    recent: recentSpeech,
+    draftsOff: () => {
+      const off = d.draftsOff()
+      if (off && !toldOff) { toldOff = true; console.info(`Live brief: quotes only, no drafted answers – ${off}`) }
+      return off
+    },
+    draft: async (o) => {
+      const result = await draftBriefAnswer({ queue: d.queue, model: d.model, active: () => d.active(o.meetingId), room: d.draftRoom, ...o })
+      if ('draft' in result || result.failure === 'superseded') console.info(describeDraft(result))
+      else console.warn(describeDraft(result))
+      return result
+    },
+    send: d.send,
+  })
   ipcMain.handle('live-brief:get', (event, id: unknown) => {
-    if (event.sender !== d.window()?.webContents || !known(id)) return null
+    if (!main(event.sender) || !known(id)) return null
     const row = store.liveBrief(id)
     if (row?.text) search.prepare(id, row.text)
     return { name: row?.name ?? null, zone: validMeetingZone(row?.zone) ? row.zone : null }
@@ -84,56 +109,34 @@ export function hookLiveBrief(d: {
       const text = result.text
       store.setBriefDocument(id, basename(path), text)
       search.prepare(id, text)
+      copilot.reset(id)
       return 'saved'
     } catch { return 'failed' }
     finally { choosing = false }
   })
   ipcMain.handle('live-brief:remove', (event, id: unknown) => {
-    if (event.sender !== d.window()?.webContents || !known(id)) return false
+    if (!main(event.sender) || !known(id)) return false
     store.setBriefDocument(id, null, null)
     search.forget(id)
+    copilot.reset(id)
     return true
   })
   ipcMain.handle('live-brief:zone', (event, id: unknown, zone: unknown) => {
-    if (event.sender !== d.window()?.webContents || !known(id) || (zone !== null && !validMeetingZone(zone))) return false
+    if (!main(event.sender) || !known(id) || (zone !== null && !validMeetingZone(zone))) return false
     store.setBriefZone(id, zone)
     return true
   })
-  ipcMain.handle('live-brief:ask', async (event, id: unknown, raw: unknown, live: unknown): Promise<BriefAnswer | null> => {
-    if (event.sender !== d.window()?.webContents || !known(id) || !d.active(id) ||
+  ipcMain.handle('live-brief:state', (event, id: unknown): CopilotState | null =>
+    (main(event.sender) || d.isWidget(event.sender)) && known(id) ? copilot.state(id) : null)
+  ipcMain.handle('live-brief:auto', (event, id: unknown, on: unknown) => {
+    if (!main(event.sender) || !known(id) || typeof on !== 'boolean') return false
+    copilot.setAuto(id, on)
+    return true
+  })
+  ipcMain.handle('live-brief:ask', async (event, id: unknown, raw: unknown, live: unknown): Promise<CopilotAnswer | null> => {
+    if (!main(event.sender) || !known(id) || !d.active(id) ||
       typeof raw !== 'string' || !raw.trim() || raw.length > MAX_BRIEF_QUESTION) return null
-    const row = store.liveBrief(id)
-    if (!row?.name || !row.text) return null
-    const question = raw.trim()
-    const sources = await search.find(id, row.text, question, recentSpeech(id, live))
-    if (!known(id) || !d.active(id)) return null
-    const entryId = sources.length ? store.saveBriefAnswer(id, { name: row.name, question, sources }) : null
-    const off = d.draftsOff()
-    if (entryId != null && off && !toldOff.has(id)) { toldOff.add(id); console.info(`Live brief: quotes only, no drafted answers – ${off}`) }
-    return { name: row.name, question, sources, entryId, canDraft: entryId != null && !off }
+    return copilot.ask(id, raw, typeof live === 'string' ? { live } : {})
   })
-  ipcMain.handle('live-brief:draft', async (event, id: unknown, answerId: unknown, live: unknown): Promise<BriefDraft | null> => {
-    if (event.sender !== d.window()?.webContents || !known(id) || !d.active(id) ||
-      typeof answerId !== 'number' || !Number.isSafeInteger(answerId)) return null
-    const off = d.draftsOff()
-    if (off) { console.info(`Live brief draft skipped – ${off}`); return null }
-    if (drafting) { console.info('Live brief draft skipped – the previous draft is still being written'); return null }
-    const [saved] = store.briefAnswers(id, answerId)
-    if (!saved) return null
-    if (saved.draft) return saved.draft
-    drafting = true
-    try {
-      const result = await draftBriefAnswer({
-        queue: d.queue, model: d.model, active: () => d.active(id), meetingId: id,
-        question: saved.question, recent: recentSpeech(id, live), sources: saved.sources, room: d.draftRoom,
-      })
-      if ('draft' in result) {
-        console.info(describeDraft(result))
-        store.setBriefAnswerDraft(id, answerId, result.draft)
-        return result.draft
-      }
-      console.warn(describeDraft(result))
-      return null
-    } finally { drafting = false }
-  })
+  return { onSegment: copilot.onSegment, onPartial: copilot.onPartial, stop: copilot.stop }
 }

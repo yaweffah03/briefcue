@@ -156,6 +156,9 @@ function openExternally(url: string) {
 let updateWidgetVisibility = () => {}
 let recordingPillChanged = (_on: boolean) => {}
 let sendWidgetTranscript = (_channel: string, _value: unknown) => {}
+let sentByWidget = (_sender: Electron.WebContents) => false
+/** the meeting copilot hears the live transcript (set once the notes model and its queue exist) */
+let copilotRef: Pick<ReturnType<typeof hookLiveBrief>, 'onSegment' | 'onPartial'> | undefined
 function createWindow() {
   // the size and place it was left at (windowState.ts); test runs (fake mode) always start at the default, so one
   // test's resize never carries into the next
@@ -412,6 +415,7 @@ function startDetection() {
   })().catch((e) => console.warn("couldn't check what recording needs", e)))
   updateWidgetVisibility = widget.visibilityChanged
   sendWidgetTranscript = widget.transcript
+  sentByWidget = widget.sentBy
   /** The one way notes start: the card's Take notes, and home's Start notes and New note. Opens the note. */
   function begin(p: { title: string; event: CalEvent | null; app: string | null; folderId?: string }) {
     const alreadyRecording = !!activeMeeting()
@@ -685,10 +689,11 @@ app.whenReady().then(() => {
     const order = seg.track === 'them' && seg.speaker ? store.speakerOrder(seg.meetingId, seg.speaker) : []
     const colored = { ...seg, speakerColor: speakerColor(seg.track, seg.speaker, order) }
     win?.webContents.send('transcript:segment', colored); sendWidgetTranscript('transcript:segment', colored)
+    copilotRef?.onSegment(colored)
   },
     nameOf: (id, a, b) => callNames.nameFor(id, a, b),
     refresh: (id) => { win?.webContents.send('transcript:speakers', id); sendWidgetTranscript('transcript:speakers', id) },
-    sendPartial: (part) => { win?.webContents.send('transcript:partial', part); sendWidgetTranscript('transcript:partial', part) },
+    sendPartial: (part) => { win?.webContents.send('transcript:partial', part); sendWidgetTranscript('transcript:partial', part); copilotRef?.onPartial(part) },
     warn: (code) => tell({ t: 'warn', code }), pidFile: join(userDataDir(), 'whisper-server.pid'),
     // whisper-server went down mid-meeting (#127): the rest is read from the saved recording once the transcript is settled
     queued: () => { void savedTranscriptions.pump() },
@@ -747,8 +752,10 @@ app.whenReady().then(() => {
   // a computer under 28 GB drafts live brief answers while it records only with a small notes model (gemma-4-E4B)
   const notesTooBig = () => tooBigToDraft(fileBytes(setup.notesPath()))
   const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, liveWhileRecording: () => !!setup.notesPath() && !notesTooBig(), idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: () => { void model.unload().catch(e => console.error('letting the notes model go failed', e)); void embedder.unload() }, modelReady: () => !!setup.notesPath() })
-  hookLiveBrief({
+  const copilot = hookLiveBrief({
     window: () => win, store, queue, model, embedder,
+    isWidget: sender => sentByWidget(sender),
+    send: state => { win?.webContents.send('live-brief:state', state); sendWidgetTranscript('live-brief:state', state) },
     active: id => activeMeeting()?.id === id,
     draftsOff: () => !setup.notesPath() ? 'the notes model is not downloaded yet' : smallMac ? notesTooBig() : undefined,
     // and then only with the memory for it, checked before each draft (fake mode: YOGURT_FAKE_AVAILABLE_GB)
@@ -757,7 +764,8 @@ app.whenReady().then(() => {
       loaded: !!setup.notesPath() && model.loaded() === setup.notesPath(), modelBytes: fileBytes(setup.notesPath()) ?? 0,
     }) } : {}),
   })
-  onMeetingStop(m => queue.stopLive(m.id))
+  copilotRef = copilot
+  onMeetingStop(m => { copilot.stop(m.id); queue.stopLive(m.id) })
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {
     await model.unload()
     remove()

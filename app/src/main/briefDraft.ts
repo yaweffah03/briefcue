@@ -19,6 +19,7 @@ export type DraftFailure =
   | 'write-timeout' // the model took longer than DRAFT_WRITE_MS to write
   | 'stopped' // the queue stopped it (transcription fell behind, or the meeting stopped)
   | 'meeting-ended'
+  | 'superseded' // a newer question came in: its draft replaces this one
   | 'low-memory' // a computer under 28 GB: not enough free memory to load or run the notes model beside the recording
   | 'unknown' // the model said the excerpts do not answer it
   | 'uncited' // the answer had no valid [n] citation, so it was not shown
@@ -38,6 +39,10 @@ export async function draftBriefAnswer(d: {
   sources: BriefSource[]
   /** why there is no room for the model now (checked once the queue runs it, before it loads), or undefined */
   room?: () => Promise<string | undefined>
+  /** aborted when a newer question replaces this one, waiting or writing */
+  cancel?: AbortSignal
+  /** the reply as the model writes it, piece by piece */
+  onToken?: (text: string) => void
   startMs?: number
   writeMs?: number
   now?: () => number
@@ -53,6 +58,7 @@ export async function draftBriefAnswer(d: {
     await d.queue.enqueue(async (signal) => {
       timings.waitMs = now() - asked
       if (signal.aborted) return fail('stopped')
+      if (d.cancel?.aborted) return fail('superseded')
       if (late()) return fail('start-timeout', 'waiting for other model work')
       if (!d.active()) return fail('meeting-ended')
       const noRoom = await d.room?.()
@@ -61,30 +67,33 @@ export async function draftBriefAnswer(d: {
       const writing = new AbortController()
       const stop = () => writing.abort()
       signal.addEventListener('abort', stop, { once: true })
+      d.cancel?.addEventListener('abort', stop, { once: true })
+      const why = (): DraftFailure => signal.aborted ? 'stopped' : d.cancel?.aborted ? 'superseded' : 'write-timeout'
       let timer: NodeJS.Timeout | undefined
       try {
         const loading = now()
         const llm = await d.model.llm(writing.signal)
         timings.loadMs = now() - loading
-        if (signal.aborted) return fail('stopped')
+        if (signal.aborted || d.cancel?.aborted) return fail(why())
         if (late()) return fail('start-timeout', 'loading the notes model')
         if (!d.active()) return fail('meeting-ended')
         timer = setTimeout(stop, writeMs)
         const started = now()
         let text: string
-        try { text = await llm.chat(briefPrompt(d.question, d.recent, d.sources), () => {}, { maxTokens: 120, temperature: 0 }) }
+        try { text = await llm.chat(briefPrompt(d.question, d.recent, d.sources), (token) => { if (!writing.signal.aborted) d.onToken?.(token) }, { maxTokens: 120, temperature: 0 }) }
         finally { timings.writeMs = now() - started }
-        if (writing.signal.aborted) return fail(signal.aborted ? 'stopped' : 'write-timeout', text ? `partial: ${clip(text)}` : undefined)
+        if (writing.signal.aborted) return fail(why(), text ? `partial: ${clip(text)}` : undefined)
         if (!d.active()) return fail('meeting-ended')
         const draft = citedBriefDraft(text, d.sources)
         if (!draft) return fail(/\bUNKNOWN\b/i.test(text) ? 'unknown' : 'uncited', clip(text) || 'empty reply')
         result = { draft, timings }
       } catch (error) {
         // the engine rejects a stopped request; anything else is a real error
-        fail(signal.aborted ? 'stopped' : writing.signal.aborted ? 'write-timeout' : 'error', message(error))
+        fail(writing.signal.aborted ? why() : 'error', message(error))
       } finally {
         clearTimeout(timer)
         signal.removeEventListener('abort', stop)
+        d.cancel?.removeEventListener('abort', stop)
       }
     }, 'live', d.meetingId)
   } catch (error) { fail('error', message(error)) }

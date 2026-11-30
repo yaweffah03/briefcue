@@ -5,6 +5,7 @@ import { contextBridge, ipcRenderer } from 'electron'
 import { capabilities, platformOf } from '../shared/platform'
 import { phoneCompanionOn, type CompanionStatus } from '../shared/companion'
 import type { ChatView, ConversationSummary, ConversationView, NoteView, PromptAction, SetupState, UpdateStatus, WidgetView, YogurtApi } from '../shared/types'
+import type { CopilotState } from '../shared/liveBrief'
 
 const api: YogurtApi = {
   reportRendererError: report => ipcRenderer.send('renderer:error', report),
@@ -70,7 +71,13 @@ const api: YogurtApi = {
     remove: id => ipcRenderer.invoke('live-brief:remove', id),
     setZone: (id, zone) => ipcRenderer.invoke('live-brief:zone', id, zone),
     ask: (id, question, live) => ipcRenderer.invoke('live-brief:ask', id, question, live),
-    draft: (id, entryId, live) => ipcRenderer.invoke('live-brief:draft', id, entryId, live),
+    state: id => ipcRenderer.invoke('live-brief:state', id),
+    onState: cb => {
+      const on = (_e: unknown, state: CopilotState) => cb(state)
+      ipcRenderer.on('live-brief:state', on)
+      return () => { ipcRenderer.removeListener('live-brief:state', on) }
+    },
+    setAuto: (id, on) => ipcRenderer.invoke('live-brief:auto', id, on),
   },
   meetings: {
     takeRecordingReminder: () => ipcRenderer.invoke('meetings:take-recording-reminder'),

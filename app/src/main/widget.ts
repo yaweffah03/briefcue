@@ -288,6 +288,8 @@ export function createWidget(d: { open(meetingId: string): void; stop(meetingId:
     callEnded: (meetingId: string) => { if (model.meetingId === meetingId) model.callEnded() },
     /** The same actual transcript events used by the main note, delivered to the recorder. */
     transcript: (channel: string, value: unknown) => { if (win && !win.isDestroyed()) win.webContents.send(channel, value) },
+    /** a message came from the widget's own page */
+    sentBy: (sender: Electron.WebContents) => !!win && !win.isDestroyed() && win.webContents === sender,
     /** for tests: what the widget would show, and where it sits */
     snapshot: (): { visible: boolean; view: WidgetView | null; notice: typeof notice; bounds: Electron.Rectangle | null; workArea: Electron.Rectangle } =>
       ({ visible: shown, view: model.view(Date.now()), notice, bounds: win && !win.isDestroyed() ? { ...pill } : null, workArea: (win && !win.isDestroyed() ? screen.getDisplayMatching(pill) : screen.getDisplayNearestPoint(screen.getCursorScreenPoint())).workArea }),

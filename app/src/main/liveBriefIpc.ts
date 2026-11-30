@@ -2,14 +2,15 @@ import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import { open } from 'node:fs/promises'
 import { basename, extname } from 'node:path'
 import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefAnswer, type BriefDraft, type BriefUpload } from '../shared/liveBrief'
-import { briefPrompt, citedBriefDraft, findBriefSources, indexBrief } from './briefSearch'
+import { draftBriefAnswer, describeDraft } from './briefDraft'
+import { createBriefSearch } from './briefSearch'
+import type { Embedder } from './library/embedder'
 import { isId } from './ipcArgs'
 import type { Store } from './store'
 import type { NotesModel } from './notes/model'
 import type { Queue } from './notes/queue'
 
 const MAX_BRIEF_BYTES = 256 * 1024
-const DRAFT_TIMEOUT = 15_000
 
 async function readBrief(path: string) {
   const file = await open(path, 'r')
@@ -37,21 +38,23 @@ export function hookLiveBrief(d: {
   window: () => BrowserWindow | null | undefined
   store: Store
   active: (id: string) => boolean
-  mayDraft: () => boolean
+  /** why drafted answers are off on this computer (quotes only), or undefined when they are on */
+  draftsOff: () => string | undefined
+  /** a computer under 28 GB: why there is no memory to draft right now, or undefined when there is */
+  draftRoom?: () => Promise<string | undefined>
   queue: Queue
   model: NotesModel
+  embedder?: Pick<Embedder, 'ready' | 'model' | 'query' | 'docs'>
 }) {
   const { store } = d
-  let cached: { id: string; text: string; index: ReturnType<typeof indexBrief> } | undefined
+  const search = createBriefSearch({ embedder: d.embedder })
+  /** meetings whose log already says why there are no drafts */
+  const toldOff = new Set<string>()
   let choosing = false
   let drafting = false
   const known = (id: unknown): id is string => {
     const meeting = isId(id) ? store.meeting(id) : undefined
     return !!meeting && meeting.trashedAt == null
-  }
-  const prepared = (id: string, text: string) => {
-    if (cached?.id !== id || cached.text !== text) cached = { id, text, index: indexBrief(text) }
-    return cached.index
   }
   const recentSpeech = (id: string, live: unknown) => {
     const partial = typeof live === 'string' ? live.slice(-700) : ''
@@ -61,7 +64,7 @@ export function hookLiveBrief(d: {
   ipcMain.handle('live-brief:get', (event, id: unknown) => {
     if (event.sender !== d.window()?.webContents || !known(id)) return null
     const row = store.liveBrief(id)
-    if (row?.text) prepared(id, row.text)
+    if (row?.text) search.prepare(id, row.text)
     return { name: row?.name ?? null, zone: validMeetingZone(row?.zone) ? row.zone : null }
   })
   ipcMain.handle('live-brief:upload', async (event, id: unknown): Promise<BriefUpload> => {
@@ -79,9 +82,8 @@ export function hookLiveBrief(d: {
       if (result.error) return result.error
       if (!known(id)) return 'failed'
       const text = result.text
-      const index = indexBrief(text)
       store.setBriefDocument(id, basename(path), text)
-      cached = { id, text, index }
+      search.prepare(id, text)
       return 'saved'
     } catch { return 'failed' }
     finally { choosing = false }
@@ -89,7 +91,7 @@ export function hookLiveBrief(d: {
   ipcMain.handle('live-brief:remove', (event, id: unknown) => {
     if (event.sender !== d.window()?.webContents || !known(id)) return false
     store.setBriefDocument(id, null, null)
-    if (cached?.id === id) cached = undefined
+    search.forget(id)
     return true
   })
   ipcMain.handle('live-brief:zone', (event, id: unknown, zone: unknown) => {
@@ -97,41 +99,41 @@ export function hookLiveBrief(d: {
     store.setBriefZone(id, zone)
     return true
   })
-  ipcMain.handle('live-brief:ask', (event, id: unknown, raw: unknown, live: unknown): BriefAnswer | null => {
+  ipcMain.handle('live-brief:ask', async (event, id: unknown, raw: unknown, live: unknown): Promise<BriefAnswer | null> => {
     if (event.sender !== d.window()?.webContents || !known(id) || !d.active(id) ||
       typeof raw !== 'string' || !raw.trim() || raw.length > MAX_BRIEF_QUESTION) return null
     const row = store.liveBrief(id)
     if (!row?.name || !row.text) return null
     const question = raw.trim()
-    const sources = findBriefSources(prepared(id, row.text), question, recentSpeech(id, live))
+    const sources = await search.find(id, row.text, question, recentSpeech(id, live))
+    if (!known(id) || !d.active(id)) return null
     const entryId = sources.length ? store.saveBriefAnswer(id, { name: row.name, question, sources }) : null
-    return { name: row.name, question, sources, entryId, canDraft: entryId != null && d.mayDraft() }
+    const off = d.draftsOff()
+    if (entryId != null && off && !toldOff.has(id)) { toldOff.add(id); console.info(`Live brief: quotes only, no drafted answers – ${off}`) }
+    return { name: row.name, question, sources, entryId, canDraft: entryId != null && !off }
   })
   ipcMain.handle('live-brief:draft', async (event, id: unknown, answerId: unknown, live: unknown): Promise<BriefDraft | null> => {
     if (event.sender !== d.window()?.webContents || !known(id) || !d.active(id) ||
-      typeof answerId !== 'number' || !Number.isSafeInteger(answerId) || drafting || !d.mayDraft()) return null
+      typeof answerId !== 'number' || !Number.isSafeInteger(answerId)) return null
+    const off = d.draftsOff()
+    if (off) { console.info(`Live brief draft skipped – ${off}`); return null }
+    if (drafting) { console.info('Live brief draft skipped – the previous draft is still being written'); return null }
     const [saved] = store.briefAnswers(id, answerId)
     if (!saved) return null
     if (saved.draft) return saved.draft
-    const recent = recentSpeech(id, live)
     drafting = true
-    let answer: BriefDraft | null = null
-    const deadline = AbortSignal.timeout(DRAFT_TIMEOUT)
     try {
-      await d.queue.enqueue(async (signal) => {
-        const stop = AbortSignal.any([signal, deadline])
-        if (stop.aborted || !d.active(id)) return
-        const llm = await d.model.llm(stop)
-        if (stop.aborted || !d.active(id)) return
-        const text = await llm.chat(briefPrompt(saved.question, recent, saved.sources), () => {}, { maxTokens: 120, temperature: 0 })
-        if (stop.aborted || !d.active(id)) return
-        const draft = citedBriefDraft(text, saved.sources)
-        if (!draft) return
-        store.setBriefAnswerDraft(id, answerId, draft)
-        answer = draft
-      }, 'live', id)
-    } catch (error) { console.warn('Live brief draft failed', error) }
-    finally { drafting = false }
-    return answer
+      const result = await draftBriefAnswer({
+        queue: d.queue, model: d.model, active: () => d.active(id), meetingId: id,
+        question: saved.question, recent: recentSpeech(id, live), sources: saved.sources, room: d.draftRoom,
+      })
+      if ('draft' in result) {
+        console.info(describeDraft(result))
+        store.setBriefAnswerDraft(id, answerId, result.draft)
+        return result.draft
+      }
+      console.warn(describeDraft(result))
+      return null
+    } finally { drafting = false }
   })
 }

@@ -54,6 +54,11 @@ export function createQueue(o: {
   idleMs?: number
   /** a notes model is on the Mac (first run: not until its download lands); nothing runs before */
   modelReady?: () => boolean
+  /**
+   * A small Mac: live brief drafts may run while a meeting records (a small notes model; liveBriefIpc checks memory
+   * first). They stop when transcription falls behind, and the model is let go idleMs after the last one.
+   */
+  liveWhileRecording?: () => boolean
 }) {
   const waiting: Entry[] = []
   let running: { entry: Entry; abort: AbortController } | undefined
@@ -63,6 +68,8 @@ export function createQueue(o: {
   let yielded = false
   /** the log has said the jobs wait for the first notes model */
   let saidWait = false
+  /** a small Mac drafted while recording: the model it loaded goes again once drafts stop, though the meeting goes on */
+  let draftedWhileRecording = false
   /** deleted meetings: their jobs are dropped, now and later */
   const gone = new Set<string>()
 
@@ -71,14 +78,14 @@ export function createQueue(o: {
     if (o.modelReady && !o.modelReady()) return false
     if ((kind === 'index' || kind === 'folder') && o.recording()) return false
     if (kind === 'readahead' && !o.smallMac && backlog() > READ_BACKLOG_MS) return false
-    if (o.smallMac) return !o.recording()
+    if (o.smallMac) return !o.recording() || (kind === 'live' && !!o.liveWhileRecording?.() && backlog() <= BACKLOG_MS)
     if (yielded && backlog() < RESUME_MS) yielded = false
     return !yielded && backlog() <= BACKLOG_MS
   }
 
   // bigger Macs: look at the backlog while there is model work
   const watching = () => {
-    const want = !o.smallMac && !!o.backlogMs && (!!running || waiting.length > 0)
+    const want = !!o.backlogMs && (o.smallMac ? running?.entry.kind === 'live' && o.recording() : !!running || waiting.length > 0)
     if (want && !watch) watch = setInterval(() => {
       if (running?.entry.kind === 'readahead' && backlog() > READ_BACKLOG_MS) running.abort.abort()
       else if (running && backlog() > BACKLOG_MS) { yielded = true; running.abort.abort() }
@@ -89,8 +96,12 @@ export function createQueue(o: {
 
   // while a meeting records the model stays (a bigger Mac reads ahead with it); stopping arms this again
   const armIdle = () => {
-    if (!o.onIdle || idleTimer || o.recording()) return
-    idleTimer = setTimeout(() => { idleTimer = undefined; if (!running && !waiting.length && !o.recording()) o.onIdle?.() }, o.idleMs ?? IDLE_UNLOAD_MS)
+    if (!o.onIdle || idleTimer || (o.recording() && !draftedWhileRecording)) return
+    idleTimer = setTimeout(() => {
+      idleTimer = undefined
+      if (running) return
+      if (o.recording() ? draftedWhileRecording && !waiting.some((e) => allowed(e.kind)) : !waiting.length) { draftedWhileRecording = false; o.onIdle?.() }
+    }, o.idleMs ?? IDLE_UNLOAD_MS)
   }
   const disarmIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined } }
 
@@ -106,7 +117,7 @@ export function createQueue(o: {
     if (i === -1) i = waiting.findIndex((e) => e.kind === 'readahead' && allowed(e.kind))
     if (i === -1) i = waiting.findIndex((e) => (e.kind === 'index' || e.kind === 'folder') && allowed(e.kind))
     if (i === -1) {
-      if (!waiting.length) armIdle()
+      if (!waiting.length || draftedWhileRecording) armIdle()
       else if (o.modelReady && !o.modelReady() && !saidWait) { saidWait = true; console.info('NOTES', 'waiting for the notes model to finish downloading') }
       watching(); return
     }
@@ -114,6 +125,8 @@ export function createQueue(o: {
     const [entry] = waiting.splice(i, 1)
     const abort = new AbortController()
     running = { entry, abort }
+    // a small Mac watches the backlog only while a draft runs, so the watch starts with it
+    watching()
     void (async () => {
       try {
         await entry.job(abort.signal)
@@ -124,6 +137,7 @@ export function createQueue(o: {
         if (abort.signal.aborted) again(entry)
         else entry.reject(e)
       } finally {
+        if (o.smallMac && entry.kind === 'live' && o.recording()) draftedWhileRecording = true
         running = undefined
         pump()
         watching()
@@ -170,6 +184,7 @@ export function createQueue(o: {
     /** call when any recording starts or stops */
     recordingChanged() {
       if (o.recording()) disarmIdle()
+      else draftedWhileRecording = false
       if (o.recording() && (running?.entry.kind === 'index' || running?.entry.kind === 'folder')) running.abort.abort()
       if (o.recording() && o.smallMac) {
         // a read ahead waiting would be stale by the time the meeting ends

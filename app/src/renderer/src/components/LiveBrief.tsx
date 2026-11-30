@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { MAX_BRIEF_QUESTION, spokenQuestion, type BriefAnswer, type BriefDraft, type BriefSettings, type BriefUpload } from '../../../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, sourceParts, spokenQuestion, type BriefAnswer, type BriefDraft, type BriefSettings, type BriefUpload } from '../../../shared/liveBrief'
 import { language, t } from '../../../shared/i18n'
 
 const zones = [...new Set(['Africa/Accra', 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort()
@@ -171,11 +171,13 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
         <p><strong>{result.question}</strong></p>
         {draft && <p>{draft.text}</p>}
         {drafting && <p className="text-muted">{'Drafting a short answer…'}</p>}
-        {result.sources.length ? result.sources.map((source, i) =>
-          <details key={source.id} open={i === 0 || draft?.citations.includes(source.id)}>
-            <summary>{result.name} [{source.id}]</summary>
-            <blockquote>{source.text}</blockquote>
-          </details>,
+        {result.sources.length ? result.sources.map((source, i) => {
+          const { heading, text } = sourceParts(source)
+          return <details key={source.id} open={i === 0 || draft?.citations.includes(source.id)}>
+            <summary>{result.name} [{source.id}]{heading && <> · <span className="live-brief-heading">{heading}</span></>}</summary>
+            <blockquote>{text}</blockquote>
+          </details>
+        },
         ) : <p>{'No matching passage in the brief.'}</p>}
       </div>}
     </div>

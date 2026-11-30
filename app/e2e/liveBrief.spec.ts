@@ -3,15 +3,17 @@ import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-for (const smallMac of [false, true]) {
-  test(`save a spoken answer in the summary (${smallMac ? 'immediate excerpts' : 'model draft'})`, async ({}, info) => {
+// under 28 GB a draft needs the memory for it; YOGURT_FAKE_AVAILABLE_GB plays the free memory
+for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { smallMac: true, lowMemory: false }, { smallMac: true, lowMemory: true }]) {
+  const drafts = !lowMemory
+  test(`save a spoken answer in the summary (${smallMac ? 'under 28 GB, ' : ''}${drafts ? 'model draft' : 'low memory, immediate excerpts'})`, async ({}, info) => {
     const profile = mkdtempSync(join(tmpdir(), 'yogurt-live-brief-'))
     const briefPath = join(profile, 'launch.md')
     const fact = 'Launch plan for next week: the site goes live on Tuesday.'
     writeFileSync(briefPath, fact + '\n\nRelease notes will be drafted by Bo Park.')
     const app = await electron.launch({
       args: [join(import.meta.dirname, '../out/main/index.js')],
-      env: { ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_SPEECH: '1', YOGURT_FAKE_SMALL_MAC: smallMac ? '1' : '0', YOGURT_FAKE_LLM_MS: '10', YOGURT_USER_DATA: profile },
+      env: { ...process.env, YOGURT_FAKE: '1', YOGURT_FAKE_SPEECH: '1', YOGURT_FAKE_SMALL_MAC: smallMac ? '1' : '0', YOGURT_FAKE_AVAILABLE_GB: lowMemory ? '1' : '8', YOGURT_FAKE_LLM_MS: '10', YOGURT_USER_DATA: profile },
     })
     try {
       const page = await app.firstWindow()
@@ -38,7 +40,7 @@ for (const smallMac of [false, true]) {
       await expect(answer).toContainText('Can we go over the launch plan for next week?', { timeout: 15_000 })
       await expect(answer.locator('blockquote').first()).toContainText(fact)
       await expect(answer).toContainText('launch.md [1]')
-      if (!smallMac) await expect(answer.getByText(fact + ' [1]', { exact: true })).toBeVisible({ timeout: 10_000 })
+      if (drafts) await expect(answer.getByText(fact + ' [1]', { exact: true })).toBeVisible({ timeout: 10_000 })
       await page.locator('.live-brief').screenshot({ path: info.outputPath('meeting-copilot.png') })
       const question = page.getByRole('textbox', { name: 'Ask the brief' })
       await question.fill('What does it say about the weather?')
@@ -53,7 +55,7 @@ for (const smallMac of [false, true]) {
       const summary = await page.evaluate(id => window.yogurt.notes.get(id), id)
       expect(summary.status).toBe('done')
       expect(summary.enhanced).toContain('## Answers from the meeting brief')
-      const source = smallMac ? '**From launch.md' : '**Source:** launch.md'
+      const source = drafts ? '**Source:** launch.md' : '**From launch.md'
       expect(summary.enhanced).toContain(source)
       expect(summary.enhanced).toContain(fact)
       expect(summary.enhanced).not.toContain('weather')

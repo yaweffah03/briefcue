@@ -81,6 +81,7 @@ import { createQueue, isSmallMac, notesMemory } from './notes/queue'
 import type { ContextChip } from '../shared/askContext'
 import { Library } from './library/store'
 import { createEmbedder } from './library/embedder'
+import { availableMemory, fileBytes, noRoomToDraft, tooBigToDraft } from './draftRoom'
 import { createIndexer } from './library/indexer'
 import { hookConversations } from './library/conversations'
 import { hookShare } from './share'
@@ -743,11 +744,18 @@ app.whenReady().then(() => {
   // first run: the notes model lands after recording already works; jobs wait in the queue for it
   // the embedding model (meaning search across meetings) runs in the same worker and is let go with the notes model
   const embedder = createEmbedder({ engine, modelPath: () => setup.installed()?.embed, id: bundledCatalog.embedding.id, dims: bundledCatalog.embedding.dims })
-  const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: () => { void model.unload().catch(e => console.error('letting the notes model go failed', e)); void embedder.unload() }, modelReady: () => !!setup.notesPath() })
+  // a computer under 28 GB drafts live brief answers while it records only with a small notes model (gemma-4-E4B)
+  const notesTooBig = () => tooBigToDraft(fileBytes(setup.notesPath()))
+  const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, liveWhileRecording: () => !!setup.notesPath() && !notesTooBig(), idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: () => { void model.unload().catch(e => console.error('letting the notes model go failed', e)); void embedder.unload() }, modelReady: () => !!setup.notesPath() })
   hookLiveBrief({
-    window: () => win, store, queue, model,
+    window: () => win, store, queue, model, embedder,
     active: id => activeMeeting()?.id === id,
-    mayDraft: () => !smallMac && !!setup.notesPath(),
+    draftsOff: () => !setup.notesPath() ? 'the notes model is not downloaded yet' : smallMac ? notesTooBig() : undefined,
+    // and then only with the memory for it, checked before each draft (fake mode: YOGURT_FAKE_AVAILABLE_GB)
+    ...(smallMac ? { draftRoom: () => noRoomToDraft({
+      available: isFake() ? async () => Number(process.env.YOGURT_FAKE_AVAILABLE_GB ?? 8) * 2 ** 30 : availableMemory,
+      loaded: !!setup.notesPath() && model.loaded() === setup.notesPath(), modelBytes: fileBytes(setup.notesPath()) ?? 0,
+    }) } : {}),
   })
   onMeetingStop(m => queue.stopLive(m.id))
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {

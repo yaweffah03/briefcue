@@ -1,7 +1,13 @@
-import type { SavedBriefAnswer } from '../../shared/liveBrief'
+import { sourceParts, type BriefSource, type SavedBriefAnswer } from '../../shared/liveBrief'
 import { escapeText } from '../../shared/markdown'
 
 const inline = (text: string) => escapeText(text.replace(/\s+/gu, ' ').trim())
+/** "pilot.md [1] · Pilot budget": the heading is a label beside the reference, never inside the quote */
+const reference = (name: string, source: BriefSource) => {
+  const { heading } = sourceParts(source)
+  return `${inline(name)} ${inline(`[${source.id}]`)}${heading ? ` · ${inline(heading)}` : ''}`
+}
+const quote = (source: BriefSource) => `“${inline(sourceParts(source).text)}”`
 
 /** Add the saved evidence directly so the summary model cannot misquote it or attribute it to the call. */
 export function withBriefAnswers(summary: string, answers: SavedBriefAnswer[]): string {
@@ -12,8 +18,8 @@ export function withBriefAnswers(summary: string, answers: SavedBriefAnswer[]): 
     const cited = draft ? answer.sources.filter(source => draft.citations.includes(source.id)) : []
     const lines = draft && cited.length ? [
       `**Answer:** ${inline(draft.text)}`,
-      ...cited.map(source => `**Source:** ${inline(answer.name)} ${inline(`[${source.id}]`)} · “${inline(source.text)}”`),
-    ] : [`**From ${inline(answer.name)} ${inline(`[${first.id}]`)}:** “${inline(first.text)}”`]
+      ...cited.map(source => `**Source:** ${reference(answer.name, source)} · ${quote(source)}`),
+    ] : [`**From ${reference(answer.name, first)}:** ${quote(first)}`]
     return [[`**${inline(answer.question)}**`, ...lines].join('\n')]
   })
   return entries.length ? [summary.trimEnd(), '## Answers from the meeting brief', ...entries].filter(Boolean).join('\n\n') : summary

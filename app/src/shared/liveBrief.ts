@@ -1,10 +1,17 @@
-export type BriefSettings = { name: string | null; zone: string | null }
-/** heading: the Markdown headings above the passage, as a plain label (" › " between levels); never part of the quote */
-export type BriefSource = { id: number; text: string; heading?: string }
+export type BriefSettings = { docs: BriefDocument[]; zone: string | null }
+/**
+ * heading: the headings above the passage, as a plain label (" › " between levels); never part of the quote.
+ * doc: the document it is from, when the meeting has documents (answers saved before have the brief's name instead).
+ */
+export type BriefSource = { id: number; text: string; heading?: string; doc?: string }
+/** a document attached to a meeting */
+export type BriefDocument = { id: number; name: string }
 export type BriefAnswer = { question: string; name: string; sources: BriefSource[]; entryId: number | null; canDraft: boolean }
 export type BriefDraft = { text: string; citations: number[] }
 export type SavedBriefAnswer = Pick<BriefAnswer, 'question' | 'name' | 'sources'> & { id: number; draft: BriefDraft | null }
-export type BriefUpload = 'saved' | 'cancelled' | 'unsupported' | 'empty' | 'too-large' | 'failed'
+/** adding documents: which were added, and why any were not */
+export type BriefUploadResult = { status: 'done' | 'cancelled' | 'failed'; saved: string[]; failed: Array<{ name: string; error: BriefUpload }> }
+export type BriefUpload = 'saved' | 'cancelled' | 'unsupported' | 'empty' | 'too-large' | 'failed' | 'protected' | 'no-text' | 'too-many'
 
 /**
  * The copilot's latest answer in a meeting, as the main window and the floating widget show it. writing: the draft as

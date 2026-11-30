@@ -1,4 +1,4 @@
-import type { BriefSettings, BriefUpload, CopilotAnswer, CopilotState } from './liveBrief'
+import type { BriefSettings, BriefUploadResult, CopilotAnswer, CopilotState } from './liveBrief'
 import type { CompanionStatus } from './companion'
 import type { MeterPacket } from './speechWave'
 import type { AudioUploadFile, AudioUploadStatus } from './audioUpload'
@@ -78,8 +78,9 @@ export type YogurtApi = {
   }
   liveBrief: {
     get(id: string): Promise<BriefSettings | null>
-    upload(id: string): Promise<BriefUpload>
-    remove(id: string): Promise<boolean>
+    /** choose documents to add (several at once); one with the same name as one there replaces it */
+    upload(id: string): Promise<BriefUploadResult>
+    remove(id: string, docId: number): Promise<boolean>
     setZone(id: string, zone: string | null): Promise<boolean>
     /** a typed question; the answer then comes as copilot state, with its draft as it is written */
     ask(id: string, question: string, live?: string): Promise<CopilotAnswer | null>

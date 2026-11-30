@@ -68,7 +68,7 @@ const api: YogurtApi = {
   liveBrief: {
     get: id => ipcRenderer.invoke('live-brief:get', id),
     upload: id => ipcRenderer.invoke('live-brief:upload', id),
-    remove: id => ipcRenderer.invoke('live-brief:remove', id),
+    remove: (id, docId) => ipcRenderer.invoke('live-brief:remove', id, docId),
     setZone: (id, zone) => ipcRenderer.invoke('live-brief:zone', id, zone),
     ask: (id, question, live) => ipcRenderer.invoke('live-brief:ask', id, question, live),
     state: id => ipcRenderer.invoke('live-brief:state', id),

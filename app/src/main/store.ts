@@ -275,6 +275,13 @@ export class Store {
     this.db.exec(`CREATE TABLE IF NOT EXISTS live_briefs (
       meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
       name TEXT, text TEXT, zone TEXT)`)
+    // a meeting's documents for the copilot; live_briefs keeps the guest's time zone (and, from before, one brief)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS live_brief_docs (
+      id INTEGER PRIMARY KEY,
+      meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      text TEXT NOT NULL,
+      added_at INTEGER NOT NULL)`)
     this.db.exec(`CREATE TABLE IF NOT EXISTS live_brief_answers (
       id INTEGER PRIMARY KEY,
       meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
@@ -541,14 +548,29 @@ export class Store {
       this.db.exec('COMMIT')
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
-  liveBrief(id: string): { name: string | null; text: string | null; zone: string | null } | undefined {
-    return this.db.prepare('SELECT name, text, zone FROM live_briefs WHERE meeting_id = ?').get(id) as
-      { name: string | null; text: string | null; zone: string | null } | undefined
+  briefZone(id: string): string | null {
+    return ((this.db.prepare('SELECT zone FROM live_briefs WHERE meeting_id = ?').get(id) as { zone: string | null } | undefined)?.zone) ?? null
   }
 
-  setBriefDocument(id: string, name: string | null, text: string | null) {
-    this.db.prepare(`INSERT INTO live_briefs (meeting_id, name, text) VALUES (?, ?, ?)
-      ON CONFLICT(meeting_id) DO UPDATE SET name = excluded.name, text = excluded.text`).run(id, name, text)
+  /** the meeting's documents, oldest first; a brief saved before there could be several becomes the first */
+  briefDocuments(id: string): Array<{ id: number; name: string; text: string }> {
+    const old = this.db.prepare('SELECT name, text FROM live_briefs WHERE meeting_id = ? AND name IS NOT NULL AND text IS NOT NULL').get(id) as
+      { name: string; text: string } | undefined
+    if (old) {
+      this.db.prepare('INSERT INTO live_brief_docs (meeting_id, name, text, added_at) VALUES (?, ?, ?, 0)').run(id, old.name, old.text)
+      this.db.prepare('UPDATE live_briefs SET name = NULL, text = NULL WHERE meeting_id = ?').run(id)
+    }
+    return (this.db.prepare('SELECT id, name, text FROM live_brief_docs WHERE meeting_id = ? ORDER BY added_at, id').all(id) as Row[])
+      .map(row => ({ id: Number(row.id), name: String(row.name), text: String(row.text) }))
+  }
+
+  addBriefDocument(id: string, name: string, text: string): number {
+    return Number(this.db.prepare('INSERT INTO live_brief_docs (meeting_id, name, text, added_at) VALUES (?, ?, ?, ?)').run(id, name, text, Date.now()).lastInsertRowid)
+  }
+
+  removeBriefDocument(id: string, docId: number): boolean {
+    this.briefDocuments(id)
+    return this.db.prepare('DELETE FROM live_brief_docs WHERE meeting_id = ? AND id = ?').run(id, docId).changes > 0
   }
 
   setBriefZone(id: string, zone: string | null) {

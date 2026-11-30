@@ -32,7 +32,7 @@ function setup(o: { draft?: (x: Parameters<Parameters<typeof createCopilot>[0]['
   const drafts = new Map<number, BriefDraft>()
   let clock = 0
   const copilot = createCopilot({
-    brief: () => ({ name: 'pilot.md', text: 'brief' }),
+    docs: () => [{ name: 'pilot.md', text: 'brief' }],
     find: async (_id, _text, question) => o.found ?? (/budget|cost|coûte|pilot/i.test(question) ? [BUDGET] : []),
     save: (_id, answer) => { saved.push(answer); return saved.length },
     savedDraft: (_id, entryId) => o.saved ?? drafts.get(entryId) ?? null,

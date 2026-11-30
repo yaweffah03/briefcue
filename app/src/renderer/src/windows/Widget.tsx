@@ -127,9 +127,9 @@ function AnswerCard({ answer, close }: { answer: CopilotAnswer; close: () => voi
     </div>
     {drafted ? <p className="widget-answer-text" data-testid="widget-answer-text" dir="auto">{drafted}</p>
       : quote ? <blockquote className="widget-answer-quote" dir="auto">{quote}</blockquote>
-      : <p className="widget-answer-muted">{'No matching passage in the brief.'}</p>}
+      : <p className="widget-answer-muted">{'No matching passage in the documents.'}</p>}
     {answer.status === 'drafting' && !drafted && <p className="widget-answer-muted">{'Writing a short answer…'}</p>}
-    {cited && <p className="widget-answer-source">{answer.name} [{cited.id}]{label && ` · ${label}`}</p>}
+    {cited && <p className="widget-answer-source">{cited.doc ?? answer.name} [{cited.id}]{label && ` · ${label}`}</p>}
   </div>
 }
 

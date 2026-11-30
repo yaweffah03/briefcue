@@ -1,15 +1,21 @@
 import { useEffect, useId, useState } from 'react'
-import { MAX_BRIEF_QUESTION, sourceParts, type BriefSettings, type BriefUpload, type CopilotState } from '../../../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, sourceParts, type BriefSettings, type BriefUpload, type BriefUploadResult, type CopilotState } from '../../../shared/liveBrief'
 import { language, t } from '../../../shared/i18n'
 
 const zones = [...new Set(['Africa/Accra', 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort()
 const zoneLabel = (zone: string) => zone.replaceAll('_', ' ')
 const uploadErrors: Partial<Record<BriefUpload, string>> = {
-  unsupported: 'Choose a UTF-8 text or Markdown file.',
-  empty: 'This brief is empty.',
-  'too-large': 'Choose a brief under 256 KB.',
-  failed: 'Could not attach this brief. Try again.',
+  unsupported: "can't be read (use a text, Markdown, PDF or Word .docx file)",
+  empty: 'is empty',
+  'no-text': 'has no text to read (a scanned PDF?)',
+  protected: 'is password protected',
+  'too-large': 'is too large (25 MB or about 100 pages at most)',
+  'too-many': 'was not added: a meeting takes up to 10 documents',
+  failed: 'could not be added. Try again',
 }
+/** "launch.pdf is password protected. notes.txt is empty." */
+const uploadProblems = (result: BriefUploadResult) =>
+  result.failed.map(f => `${f.name} ${uploadErrors[f.error] ?? uploadErrors.failed}.`).join(' ')
 
 function MeetingClocks({ zone }: { zone: string }) {
   const [now, setNow] = useState(Date.now)
@@ -37,7 +43,7 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
 
   useEffect(() => {
     let active = true
-    void window.yogurt.liveBrief.get(id).then(value => { if (active) setSettings(value) }, () => { if (active) setError('Could not load the meeting brief.') })
+    void window.yogurt.liveBrief.get(id).then(value => { if (active) setSettings(value) }, () => { if (active) setError('Could not load the meeting documents.') })
     // questions are heard and answered in the background; this shows the latest
     void window.yogurt.liveBrief.state(id).then(value => { if (active && value) setCopilot(value) })
     const off = window.yogurt.liveBrief.onState(value => { if (value.meetingId === id) setCopilot(value) })
@@ -52,19 +58,27 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
     if (!text || !recording || paused || busy) return
     setError('')
     try {
-      if (!await window.yogurt.liveBrief.ask(id, text) && !settings?.name) setError('Start recording and attach a brief to ask a live question.')
-    } catch { setError('Could not look up the brief. Try again.') }
+      if (!await window.yogurt.liveBrief.ask(id, text) && !settings?.docs.length) setError('Start recording and add a document to ask a live question.')
+    } catch { setError('Could not look up the documents. Try again.') }
   }
   const setAuto = (on: boolean) => { void window.yogurt.liveBrief.setAuto(id, on) }
 
-  const changeBrief = async (remove = false) => {
+  const addDocuments = async () => {
     setBusy(true); setError('')
     try {
-      const status = remove ? await window.yogurt.liveBrief.remove(id) ? 'saved' : 'failed' : await window.yogurt.liveBrief.upload(id)
-      if (status === 'saved') {
-        setSettings(await window.yogurt.liveBrief.get(id))
-      } else if (uploadErrors[status]) setError(uploadErrors[status]!)
-    } catch { setError('Could not update the meeting brief. Try again.') }
+      const result = await window.yogurt.liveBrief.upload(id)
+      if (result.saved.length) setSettings(await window.yogurt.liveBrief.get(id))
+      if (result.failed.length) setError(uploadProblems(result))
+      else if (result.status === 'failed') setError('Could not add documents. Try again.')
+    } catch { setError('Could not add documents. Try again.') }
+    finally { setBusy(false) }
+  }
+  const removeDocument = async (docId: number) => {
+    setBusy(true); setError('')
+    try {
+      if (!await window.yogurt.liveBrief.remove(id, docId)) throw new Error('not removed')
+      setSettings(current => current && { ...current, docs: current.docs.filter(doc => doc.id !== docId) })
+    } catch { setError('Could not remove the document. Try again.') }
     finally { setBusy(false) }
   }
 
@@ -77,7 +91,8 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
     finally { setBusy(false) }
   }
 
-  const shown = open ?? ((recording && !!settings?.name) || !!result)
+  const docs = settings?.docs ?? []
+  const shown = open ?? ((recording && !!docs.length) || !!result)
   return <section className="live-brief" aria-label={'Meeting copilot'}>
     <div className="live-brief-bar">
       <button type="button" className="workspace-button" aria-expanded={shown} aria-controls={panel}
@@ -89,13 +104,10 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
     <div id={panel} hidden={!shown} className="live-brief-panel">
       <div className="live-brief-bar">
         <div className="live-brief-file">
-          <button className="workspace-button" type="button" disabled={busy} onClick={() => void changeBrief()}>
-            {settings?.name ? 'Replace brief' : 'Attach brief'}
+          <button className="workspace-button" type="button" disabled={busy || docs.length >= 10} onClick={() => void addDocuments()}>
+            {'Add documents'}
           </button>
-          {settings?.name ? <>
-            <span title={settings.name}>{settings.name}</span>
-            <button className="workspace-button" type="button" disabled={busy} onClick={() => void changeBrief(true)}>{'Remove brief'}</button>
-          </> : <span>{'Text or Markdown'}</span>}
+          {!docs.length && <span>{'Text, Markdown, PDF or Word'}</span>}
         </div>
         <label>{'Guest time zone'}
           <select value={settings?.zone ?? ''} disabled={busy || !settings} onChange={event => void changeZone(event.currentTarget.value)}>
@@ -105,10 +117,16 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
           </select>
         </label>
       </div>
-      {recording && settings?.name && <>
+      {docs.length > 0 && <ul className="live-brief-docs" aria-label={'Meeting documents'}>
+        {docs.map(doc => <li key={doc.id}>
+          <span title={doc.name}>{doc.name}</span>
+          <button className="workspace-button" type="button" disabled={busy} aria-label={`Remove ${doc.name}`} onClick={() => void removeDocument(doc.id)}>{'Remove'}</button>
+        </li>)}
+      </ul>}
+      {recording && docs.length > 0 && <>
         <label className="live-brief-auto"><input type="checkbox" checked={auto} onChange={event => setAuto(event.currentTarget.checked)} />{'Answer detected questions'}</label>
         <form className="live-brief-query" onSubmit={event => { event.preventDefault(); void ask(question); setQuestion('') }}>
-          <input aria-label={'Ask the brief'} placeholder={'Ask the brief…'} maxLength={MAX_BRIEF_QUESTION}
+          <input aria-label={'Ask the documents'} placeholder={'Ask the documents…'} maxLength={MAX_BRIEF_QUESTION}
             value={question} onChange={event => setQuestion(event.currentTarget.value)} />
           <button type="submit" className="workspace-button" disabled={!question.trim() || busy}>{t('Ask')}</button>
           <button type="button" className="workspace-button" disabled={!detected || busy} onClick={() => void ask(detected)}>{'Answer latest question'}</button>
@@ -122,10 +140,10 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
         {result.sources.length ? result.sources.map((source, i) => {
           const { heading, text } = sourceParts(source)
           return <details key={source.id} open={i === 0 || result.draft?.citations.includes(source.id)}>
-            <summary>{result.name} [{source.id}]{heading && <> · <span className="live-brief-heading">{heading}</span></>}</summary>
+            <summary>{source.doc ?? result.name} [{source.id}]{heading && <> · <span className="live-brief-heading">{heading}</span></>}</summary>
             <blockquote>{text}</blockquote>
           </details>
-        }) : <p>{'No matching passage in the brief.'}</p>}
+        }) : <p>{'No matching passage in the documents.'}</p>}
       </div>}
     </div>
   </section>

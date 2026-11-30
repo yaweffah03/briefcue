@@ -1,5 +1,6 @@
 import { detectQuestion, MAX_BRIEF_QUESTION, spokenQuestion, type BriefDraft, type BriefSource, type CopilotAnswer, type CopilotState } from '../shared/liveBrief'
 import type { DraftResult } from './briefDraft'
+import type { BriefDoc } from './briefSearch'
 
 /** the same question again within this is the same question (a partial, then its final line) */
 export const REPEAT_MS = 15_000
@@ -33,8 +34,9 @@ const mayBeUnknown = (text: string) => { const t = text.trim().toUpperCase(); re
  * The newest question wins: its draft replaces one still waiting or being written.
  */
 export function createCopilot(d: {
-  brief: (id: string) => { name: string; text: string } | undefined
-  find: (id: string, text: string, question: string, recent: string) => Promise<BriefSource[]>
+  /** the meeting's documents; none: nothing to answer from */
+  docs: (id: string) => BriefDoc[]
+  find: (id: string, docs: BriefDoc[], question: string, recent: string) => Promise<BriefSource[]>
   save: (id: string, answer: { name: string; question: string; sources: BriefSource[] }) => number
   savedDraft: (id: string, entryId: number) => BriefDraft | null
   saveDraft: (id: string, entryId: number, draft: BriefDraft) => void
@@ -86,21 +88,23 @@ export function createCopilot(d: {
 
   /** auto: a question heard in the meeting, not asked: one the brief has nothing on leaves the current answer */
   const ask = async (id: string, raw: string, o: { live?: string; auto?: boolean } = {}): Promise<CopilotAnswer | null> => {
-    const brief = d.brief(id)
+    const docs = d.docs(id)
     const question = raw.trim().slice(0, MAX_BRIEF_QUESTION)
-    if (!brief || !question || !d.active(id)) return null
+    if (!docs.length || !question || !d.active(id)) return null
     const m = meeting(id)
     const seq = ++m.seq
     const live = o.live ?? m.live
-    const sources = await d.find(id, brief.text, question, d.recent(id, live))
+    const sources = await d.find(id, docs, question, d.recent(id, live))
     if (seq !== m.seq || !d.active(id)) return null
     if (o.auto && !sources.length) return null
-    const entryId = sources.length ? d.save(id, { name: brief.name, question, sources }) : null
+    // the answer is named for the document its best passage is from
+    const name = sources[0]?.doc ?? docs[0].name
+    const entryId = sources.length ? d.save(id, { name, question, sources }) : null
     const saved = entryId == null ? null : d.savedDraft(id, entryId)
     const drafts = entryId != null && !saved && !d.draftsOff()
     m.cancel?.abort()
     m.cancel = undefined
-    const answer: CopilotAnswer = { seq, question, name: brief.name, sources, entryId, draft: saved, writing: '', status: drafts ? 'drafting' : 'done' }
+    const answer: CopilotAnswer = { seq, question, name, sources, entryId, draft: saved, writing: '', status: drafts ? 'drafting' : 'done' }
     m.answer = answer
     push(id)
     if (drafts) void draft(id, m, answer, live)
@@ -110,7 +114,7 @@ export function createCopilot(d: {
   const consider = (id: string, m: Meeting, question: string | undefined, track: Track) => {
     if (!question || (m.heardThem && track === 'me')) return
     if (question !== m.detected) { m.detected = question; push(id) }
-    if (!m.auto || !d.brief(id) || !d.active(id)) return
+    if (!m.auto || !d.docs(id).length || !d.active(id)) return
     const at = now(), k = key(question)
     if ((k === m.asked.key && at - m.asked.at < REPEAT_MS) || at - m.asked.at < GAP_MS) return
     const before = m.asked

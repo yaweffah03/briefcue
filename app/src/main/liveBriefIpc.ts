@@ -1,9 +1,9 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
-import { open } from 'node:fs/promises'
-import { basename, extname } from 'node:path'
-import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefUpload, type CopilotAnswer, type CopilotState } from '../shared/liveBrief'
+import { basename } from 'node:path'
+import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefSettings, type BriefUploadResult, type CopilotAnswer, type CopilotState } from '../shared/liveBrief'
+import { BRIEF_EXTENSIONS, readBriefFile } from './briefFiles'
 import { draftBriefAnswer, describeDraft } from './briefDraft'
-import { createBriefSearch } from './briefSearch'
+import { createBriefSearch, type BriefDoc } from './briefSearch'
 import { createCopilot } from './copilot'
 import type { Embedder } from './library/embedder'
 import { isId } from './ipcArgs'
@@ -11,29 +11,8 @@ import type { Store } from './store'
 import type { NotesModel } from './notes/model'
 import type { Queue } from './notes/queue'
 
-const MAX_BRIEF_BYTES = 256 * 1024
-
-async function readBrief(path: string) {
-  const file = await open(path, 'r')
-  try {
-    const stat = await file.stat()
-    if (!stat.isFile()) return { error: 'unsupported' } as const
-    if (stat.size > MAX_BRIEF_BYTES) return { error: 'too-large' } as const
-    const buffer = Buffer.alloc(MAX_BRIEF_BYTES + 1)
-    let length = 0
-    while (length < buffer.length) {
-      const { bytesRead } = await file.read(buffer, length, buffer.length - length, length)
-      if (!bytesRead) break
-      length += bytesRead
-    }
-    if (length > MAX_BRIEF_BYTES) return { error: 'too-large' } as const
-    try {
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(buffer.subarray(0, length)).trim()
-      if (text.includes('\0')) return { error: 'unsupported' } as const
-      return text ? { text } : { error: 'empty' } as const
-    } catch { return { error: 'unsupported' } as const }
-  } finally { await file.close() }
-}
+/** documents per meeting: more is more than anyone reads during a call */
+export const MAX_BRIEF_DOCUMENTS = 10
 
 export function hookLiveBrief(d: {
   window: () => BrowserWindow | null | undefined
@@ -61,13 +40,21 @@ export function hookLiveBrief(d: {
     return !!meeting && meeting.trashedAt == null
   }
   const main = (sender: Electron.WebContents) => sender === d.window()?.webContents
+  /** each line of speech asks whether there is anything to answer from: read from the database once per change */
+  const docsCache = new Map<string, Array<BriefDoc & { id: number }>>()
+  const docs = (id: string) => {
+    let list = docsCache.get(id)
+    if (!list) docsCache.set(id, list = store.briefDocuments(id))
+    return list
+  }
+  const changed = (id: string) => { docsCache.delete(id); search.prepare(id, docs(id)) }
   const recentSpeech = (id: string, live: string) => {
     const recent = store.segments(id, { last: 8 }).map(segment => segment.text).join('\n').slice(-1800)
     return [recent, live.slice(-700)].filter(Boolean).join('\n')
   }
   const copilot = createCopilot({
-    brief: id => { const row = store.liveBrief(id); return row?.name && row.text ? { name: row.name, text: row.text } : undefined },
-    find: (id, text, question, recent) => search.find(id, text, question, recent),
+    docs,
+    find: (id, list, question, recent) => search.find(id, list, question, recent),
     save: (id, answer) => store.saveBriefAnswer(id, answer),
     savedDraft: (id, entryId) => store.briefAnswers(id, entryId)[0]?.draft ?? null,
     saveDraft: (id, entryId, draft) => store.setBriefAnswerDraft(id, entryId, draft),
@@ -86,38 +73,47 @@ export function hookLiveBrief(d: {
     },
     send: d.send,
   })
-  ipcMain.handle('live-brief:get', (event, id: unknown) => {
+  ipcMain.handle('live-brief:get', (event, id: unknown): BriefSettings | null => {
     if (!main(event.sender) || !known(id)) return null
-    const row = store.liveBrief(id)
-    if (row?.text) search.prepare(id, row.text)
-    return { name: row?.name ?? null, zone: validMeetingZone(row?.zone) ? row.zone : null }
+    const list = docs(id)
+    if (list.length) search.prepare(id, list)
+    const zone = store.briefZone(id)
+    return { docs: list.map(doc => ({ id: doc.id, name: doc.name })), zone: validMeetingZone(zone) ? zone : null }
   })
-  ipcMain.handle('live-brief:upload', async (event, id: unknown): Promise<BriefUpload> => {
+  ipcMain.handle('live-brief:upload', async (event, id: unknown): Promise<BriefUploadResult> => {
     const window = d.window()
-    if (event.sender !== window?.webContents || !known(id) || choosing) return 'failed'
+    const result: BriefUploadResult = { status: 'failed', saved: [], failed: [] }
+    if (event.sender !== window?.webContents || !known(id) || choosing) return result
     choosing = true
     try {
-      const { canceled, filePaths: [path] } = await dialog.showOpenDialog(window, {
-        title: 'Choose a meeting brief', properties: ['openFile'],
-        filters: [{ name: 'Text and Markdown', extensions: ['txt', 'md', 'markdown'] }],
+      const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+        title: 'Add meeting documents', properties: ['openFile', 'multiSelections'],
+        filters: [{ name: 'Documents', extensions: [...BRIEF_EXTENSIONS] }],
       })
-      if (canceled || !path) return 'cancelled'
-      if (!['.md', '.markdown', '.txt'].includes(extname(path).toLowerCase())) return 'unsupported'
-      const result = await readBrief(path)
-      if (result.error) return result.error
-      if (!known(id)) return 'failed'
-      const text = result.text
-      store.setBriefDocument(id, basename(path), text)
-      search.prepare(id, text)
-      copilot.reset(id)
-      return 'saved'
-    } catch { return 'failed' }
+      if (canceled || !filePaths.length) return { ...result, status: 'cancelled' }
+      for (const path of filePaths) {
+        const name = basename(path)
+        // the same name again is a newer version: it replaces the one there
+        const same = docs(id).find(doc => doc.name === name)
+        if (!same && docs(id).length >= MAX_BRIEF_DOCUMENTS) { result.failed.push({ name, error: 'too-many' }); continue }
+        const read = await readBriefFile(path).catch(() => ({ error: 'failed' as const }))
+        if ('error' in read) { result.failed.push({ name, error: read.error }); continue }
+        if (!known(id)) break
+        if (same) store.removeBriefDocument(id, same.id)
+        store.addBriefDocument(id, name, read.text)
+        docsCache.delete(id)
+        result.saved.push(name)
+      }
+      if (result.saved.length) changed(id)
+      return { ...result, status: 'done' }
+    } catch { return result }
     finally { choosing = false }
   })
-  ipcMain.handle('live-brief:remove', (event, id: unknown) => {
-    if (!main(event.sender) || !known(id)) return false
-    store.setBriefDocument(id, null, null)
-    search.forget(id)
+  ipcMain.handle('live-brief:remove', (event, id: unknown, docId: unknown) => {
+    if (!main(event.sender) || !known(id) || typeof docId !== 'number' || !Number.isSafeInteger(docId)) return false
+    if (!store.removeBriefDocument(id, docId)) return false
+    changed(id)
+    // an answer on screen may quote the document that went
     copilot.reset(id)
     return true
   })

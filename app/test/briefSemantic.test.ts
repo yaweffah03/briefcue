@@ -8,6 +8,7 @@ const BRIEF = [
   '## Timeline', 'Kick-off is on 3 March; the site goes live on Tuesday 14 April.',
   '## Team', 'Ama Owusu leads delivery and Paul Martin owns QA.',
 ].join('\n\n')
+const DOCS = [{ name: 'pilot.md', text: BRIEF }]
 
 /**
  * A stand-in for EmbeddingGemma: each concept is an axis, named in English and French, so texts about the same thing
@@ -35,22 +36,22 @@ afterEach(() => { vi.restoreAllMocks() })
 describe('brief search by meaning', () => {
   it('finds the passage for questions that share no keyword with it, in English and in French', async () => {
     const keywordsOnly = createBriefSearch({})
-    expect(await keywordsOnly.find('m', BRIEF, 'How much does it cost?', '')).toEqual([])
-    expect(await keywordsOnly.find('m', BRIEF, 'Combien coûte le pilote ?', '')).toEqual([])
+    expect(await keywordsOnly.find('m', DOCS, 'How much does it cost?', '')).toEqual([])
+    expect(await keywordsOnly.find('m', DOCS, 'Combien coûte le pilote ?', '')).toEqual([])
 
     const search = createBriefSearch({ embedder: embedder() })
-    const budget = { id: 1, heading: 'Test brief › Pilot budget', text: 'The pilot budget is €12,500, paid in two instalments.' }
-    expect(await search.find('m', BRIEF, 'How much does it cost?', '')).toEqual([budget])
-    expect(await search.find('m', BRIEF, 'Combien coûte le pilote ?', '')).toEqual([budget])
-    expect((await search.find('m', BRIEF, 'Qui est responsable de la livraison ?', '')).map(s => s.heading)).toEqual(['Test brief › Team'])
+    const budget = { id: 1, heading: 'Test brief › Pilot budget', text: 'The pilot budget is €12,500, paid in two instalments.', doc: 'pilot.md' }
+    expect(await search.find('m', DOCS, 'How much does it cost?', '')).toEqual([budget])
+    expect(await search.find('m', DOCS, 'Combien coûte le pilote ?', '')).toEqual([budget])
+    expect((await search.find('m', DOCS, 'Qui est responsable de la livraison ?', '')).map(s => s.heading)).toEqual(['Test brief › Team'])
     // small talk stays unanswered
-    expect(await search.find('m', BRIEF, 'Can you hear me okay?', 'the pilot')).toEqual([])
+    expect(await search.find('m', DOCS, 'Can you hear me okay?', 'the pilot')).toEqual([])
   })
 
   it('matches hyphenated words written together without the embedding model', async () => {
     const search = createBriefSearch({})
-    expect((await search.find('m', BRIEF, 'When is the kickoff?', '')).map(s => s.heading)).toEqual(['Test brief › Timeline'])
-    expect((await search.find('m', BRIEF, 'When is the kick-off?', '')).map(s => s.heading)).toEqual(['Test brief › Timeline'])
+    expect((await search.find('m', DOCS, 'When is the kickoff?', '')).map(s => s.heading)).toEqual(['Test brief › Timeline'])
+    expect((await search.find('m', DOCS, 'When is the kick-off?', '')).map(s => s.heading)).toEqual(['Test brief › Timeline'])
   })
 
   it('keeps keyword matches, ranks close meanings first, and drops weak meanings far behind the best', () => {
@@ -67,13 +68,13 @@ describe('brief search by meaning', () => {
   it('embeds the brief once, before the first question', async () => {
     const stub = embedder()
     const search = createBriefSearch({ embedder: stub })
-    search.prepare('m', BRIEF)
+    search.prepare('m', DOCS)
     expect(stub.calls.docs).toBe(1)
-    await search.find('m', BRIEF, 'How much does it cost?', '')
-    await search.find('m', BRIEF, 'When is the kickoff?', '')
+    await search.find('m', DOCS, 'How much does it cost?', '')
+    await search.find('m', DOCS, 'When is the kickoff?', '')
     expect(stub.calls).toEqual({ docs: 1, query: 2 })
     // a changed brief is embedded again
-    await search.find('m', `${BRIEF}\n\nNew line.`, 'Budget?', '')
+    await search.find('m', [{ name: 'pilot.md', text: `${BRIEF}\n\nNew line.` }], 'Budget?', '')
     expect(stub.calls.docs).toBe(2)
   })
 
@@ -81,17 +82,17 @@ describe('brief search by meaning', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const slow = createBriefSearch({ embedder: embedder({ query: () => new Promise(() => {}) }), waitMs: 20 })
     const started = Date.now()
-    expect((await slow.find('m', BRIEF, 'What is the pilot budget?', '')).map(s => s.id)).toEqual([1])
+    expect((await slow.find('m', DOCS, 'What is the pilot budget?', '')).map(s => s.id)).toEqual([1])
     expect(Date.now() - started).toBeLessThan(1000)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('meaning search took over'))
 
     let fail = true
     const flaky = embedder({ docs: async () => { if (fail) throw new Error('worker gone'); return indexBrief(BRIEF).map(s => vector(`${s.heading} ${s.text}`)) } })
     const search = createBriefSearch({ embedder: flaky })
-    expect(await search.find('m', BRIEF, 'How much does it cost?', '')).toEqual([])
+    expect(await search.find('m', DOCS, 'How much does it cost?', '')).toEqual([])
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('embedding the brief failed'), expect.any(Error))
     fail = false
-    expect((await search.find('m', BRIEF, 'How much does it cost?', '')).map(s => s.id)).toEqual([1])
+    expect((await search.find('m', DOCS, 'How much does it cost?', '')).map(s => s.id)).toEqual([1])
     expect(flaky.calls.docs).toBe(2)
   })
 })

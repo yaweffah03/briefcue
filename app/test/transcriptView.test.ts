@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { bubbles, clock, lineAt, recentRuns, stableKeys, turns, withLive } from '../src/shared/transcript'
+import { bubbles, clock, joinSaid, lineAt, recentRuns, stableKeys, turns, withLive } from '../src/shared/transcript'
 
 const l = (track: 'me' | 'them', startMs: number, speaker: string | null = null, endMs = startMs + 2000) => ({ track, startMs, endMs, speaker, text: '' })
 
@@ -111,5 +111,16 @@ describe('a long recording draws only its latest lines (all of them stay saved)'
     const r = recentRuns([run(250), run(150, 250), { echo: false, lines: [live] }] as never, 300, 50)
     expect(r.earlier).toBe(100)
     expect(r.runs.map((x: { lines: unknown[] }) => x.lines.length)).toEqual([150, 150, 1])
+  })
+})
+
+describe('joinSaid', () => {
+  it('puts a space between lines, except where the writing has none', () => {
+    expect(joinSaid(['Hello there.', 'How are you?'])).toBe('Hello there. How are you?')
+    expect(joinSaid(['银河金等元素', '当然也是金属。', '钙甲等元素'])).toBe('银河金等元素当然也是金属。钙甲等元素')
+    expect(joinSaid(['สวัสดี', 'ครับ'])).toBe('สวัสดีครับ')
+    expect(joinSaid(['안녕하세요.', '반갑습니다.'])).toBe('안녕하세요. 반갑습니다.')
+    expect(joinSaid(['今日は', 'Zoom を使います'])).toBe('今日は Zoom を使います')
+    expect(joinSaid([' a ', '', 'b'])).toBe('a b')
   })
 })

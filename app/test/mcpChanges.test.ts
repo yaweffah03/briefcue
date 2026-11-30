@@ -147,3 +147,15 @@ describe('settings, with changes allowed', () => {
     expect(MCP_TOOLS.map((t) => t.name).filter((n) => /privacy|permission|ai_apps|mcp|keep_recordings|delete_audio/.test(n))).toEqual([])
   })
 })
+
+it('validates timing changes and uses the same preferences as Settings', async () => {
+  const { mcp, calls } = setup({ changes: true })
+  await call(mcp, 'set_transcription_timing', { timing: 'manual' })
+  await call(mcp, 'set_summary_timing', { timing: 'manual' })
+  expect(calls).toEqual([['setTranscriptionTiming', 'manual'], ['setSummaryTiming', 'manual']])
+  for (const tool of ['set_transcription_timing', 'set_summary_timing']) {
+    expect(await call(mcp, tool, { timing: 'later' })).toMatchObject({ isError: true })
+    expect(await call(mcp, tool, {})).toMatchObject({ isError: true })
+  }
+  expect(calls).toHaveLength(2)
+})

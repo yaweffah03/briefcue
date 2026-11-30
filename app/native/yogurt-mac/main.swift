@@ -4,7 +4,8 @@
 //   yogurt-mac calendar-status       → {"status":"granted"|"denied"|"notDetermined"}
 //   yogurt-mac calendar-auth         → asks once (the system's own prompt), then the status
 //   yogurt-mac events FROM TO        → meetings between two ISO dates (all-day and cancelled ones left out)
-//   yogurt-mac mic-apps              → [{"bundleId","name","pid"}] of processes using audio input right now
+//   yogurt-mac mic-apps              → [{"bundleId","name","pid","app"?}] of processes using audio input right now;
+//                                       app: the app the process sits inside, when that is another one
 //   yogurt-mac mic-watch             → the same as mic-apps, one JSON line at start and on each change, until stdin closes
 //                                       (stdin lines "recording" / "idle" set how often it reads again: 1.5 s / 3 s):
 //                                       one Core Audio client for Yogurt's whole life instead of one per reading (#143)
@@ -115,6 +116,15 @@ func inputDevices() -> [[String: Any]] {
     return ["uid": uid, "name": name, "default": d == def]
   }
 }
+/// The bundle ID of the outermost app a process sits inside: Dia's mic helper lives in Dia.app/Contents/Frameworks/…
+/// under an ID Arc ships too (#131)
+func enclosingAppId(_ pid: pid_t) -> String? {
+  var buf = [CChar](repeating: 0, count: 4096)
+  guard proc_pidpath(pid, &buf, UInt32(buf.count)) > 0 else { return nil }
+  let path = String(cString: buf)
+  guard let r = path.range(of: ".app/") else { return nil }
+  return Bundle(path: String(path[..<r.lowerBound]) + ".app")?.bundleIdentifier
+}
 func audioApps(input: Bool) -> [[String: Any]] {
   let me = ProcessInfo.processInfo.processIdentifier
   return audioProcesses().compactMap { obj in
@@ -126,7 +136,9 @@ func audioApps(input: Bool) -> [[String: Any]] {
     var buf = [CChar](repeating: 0, count: 256)
     _ = proc_name(pid, &buf, 256)
     let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? (id.isEmpty ? String(cString: buf) : id)
-    return ["bundleId": id, "name": name, "pid": Int(pid)]
+    var row: [String: Any] = ["bundleId": id, "name": name, "pid": Int(pid)]
+    if let app = enclosingAppId(pid), app != id { row["app"] = app }
+    return row
   }
 }
 
@@ -220,7 +232,7 @@ func browserTitle(_ id: String) -> String? {
  * one first. Yogurt reads the tree (src/main/callNames/parse.ts). Chromium and Electron build a page's tree only when
  * an assistive app asks, so they are asked the way screen readers do (AXManualAccessibility): see askTree.
  */
-let axKeys = [kAXRoleAttribute, kAXSubroleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXIdentifierAttribute, "AXDOMClassList", kAXChildrenAttribute, kAXSizeAttribute] as [String]
+let axKeys = [kAXRoleAttribute, kAXSubroleAttribute, kAXDescriptionAttribute, kAXTitleAttribute, kAXValueAttribute, kAXIdentifierAttribute, "AXDOMClassList", kAXChildrenAttribute, kAXSizeAttribute, "AXDOMIdentifier"] as [String]
 let chromium: Set<String> = ["com.google.Chrome", "company.thebrowser.Browser", "com.ardia.browser", "company.thebrowser.dia", "com.brave.Browser", "com.microsoft.edgemac", "com.microsoft.teams", "com.microsoft.teams2"]
 var askedTree = Set<pid_t>()
 
@@ -280,7 +292,8 @@ func axCopy(_ e: AXUIElement, depth: Int, maxDepth: Int, budget: inout Int, zoom
   if let x = axText(at(3)) { n["t"] = x }
   // what someone types is never copied
   if role != "AXTextField" && role != "AXTextArea", let x = axText(at(4)) { n["v"] = x }
-  if let x = axText(at(5)) { n["i"] = x }
+  // a page element's id ("hangup-button") is its DOM id; Chromium may not give it as AXIdentifier (#138)
+  if let x = axText(at(5)) ?? axText(at(9)) { n["i"] = x }
   if let c = at(6) as? [String], !c.isEmpty { n["c"] = Array(c.prefix(20)) }
   if role == "AXTabGroup", let size = at(8), CFGetTypeID(size) == AXValueGetTypeID() {
     var sz = CGSize.zero

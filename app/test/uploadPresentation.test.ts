@@ -116,3 +116,18 @@ it('steps minutes and hours without changing the chosen date, including midnight
  expect(new Date(stepUploadClock(+new Date(2026,10,17),-1))).toEqual(new Date(2026,10,17,23,59))
  expect(new Date(stepUploadClock(uploadClock('2:45 PM',at,'en')!,1))).toEqual(new Date(2026,10,17,14,46))
 })
+
+it('keeps manual transcription quiet during the call and offers a primary action after Stop', () => {
+ const run=vi.fn()
+ const during=TranscriptionNotice({notice:{kind:'manual-call'},centered:true,hasLines:false})
+ expect(elements(during).some(e=>e.type==='button')).toBe(false)
+ expect(renderToStaticMarkup(during)).toContain('You can transcribe this call when you are ready.')
+ const notice=transcriptionNotice('manual',run,false)!
+ const after=TranscriptionNotice({notice,centered:true,hasLines:false})
+ const button=elements(after).find(e=>e.type==='button')!
+ expect(button.props.children).toContain('Transcribe')
+ expect(button.props.className).toBe('workspace-button primary')
+ button.props.onClick();expect(run).toHaveBeenCalledOnce()
+ const disabled=TranscriptionNotice({notice:transcriptionNotice('manual',run,true)!,centered:true,hasLines:false})
+ expect(elements(disabled).find(e=>e.type==='button')!.props.disabled).toBe(true)
+})

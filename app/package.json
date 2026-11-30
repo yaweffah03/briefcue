@@ -1,6 +1,6 @@
 {
   "name": "@yogurt/app",
-  "version": "0.3.70",
+  "version": "0.3.95",
   "private": true,
   "type": "module",
   "main": "out/main/index.js",

@@ -23,6 +23,7 @@ const Model = z.object({
   starter: z.boolean(),
   lastResort: z.boolean().optional(),
   squeezedOf: z.string().optional(),
+  gpuOnly: z.boolean().optional(),
   description: z.string().max(80).optional(),
   builds: z.array(Build).min(1),
 })
@@ -36,6 +37,9 @@ const Asr = z.object({
   sizeGB: z.number().positive(), bytes: z.number().int().positive(), minMemGB: z.number().min(0),
   gpuOnly: z.boolean().optional(), lastResort: z.boolean().optional(),
 })
+
+/** Parakeet for the languages it covers; languageId is the whisper in `asr` that hears which language a track is in */
+const Parakeet = Asr.extend({ languageId: Id, attribution: z.string().min(1) })
 
 /** the model that turns text into vectors for meaning search across meetings (EmbeddingGemma); dims: the length Yogurt keeps */
 const Embedding = z.object({
@@ -55,7 +59,9 @@ export const CatalogSchema = z.object({
   models: z.array(Model).min(1),
   whisperCpp: z.object({ tag: z.string().min(1), commit: z.string().regex(/^[a-f0-9]{40}$/) }),
   asr: z.array(Asr).min(1),
+  parakeet: Parakeet.optional(),
   whisperServer: Binary,
+  parakeetServer: Binary.optional(),
   embedding: Embedding,
 })
 
@@ -70,6 +76,9 @@ export function validateCatalog(raw: unknown, allowedLicenses: string[]): { ok: 
     if (!allowedLicenses.includes(m.license)) errors.push(`${m.id}: license ${m.license} not allowed`)
   }
   for (const a of parsed.data.asr) if (!allowedLicenses.includes(a.license)) errors.push(`${a.id}: license ${a.license} not allowed`)
+  const pk = parsed.data.parakeet
+  if (pk && !allowedLicenses.includes(pk.license)) errors.push(`${pk.id}: license ${pk.license} not allowed`)
+  if (pk && !parsed.data.asr.some((a) => a.id === pk.languageId)) errors.push(`${pk.id}: languageId ${pk.languageId} is not a speech model in the catalog`)
   if (!allowedLicenses.includes(parsed.data.embedding.license)) errors.push(`${parsed.data.embedding.id}: license ${parsed.data.embedding.license} not allowed`)
   if (!parsed.data.models.some((m) => m.starter)) errors.push('catalog needs at least one starter model')
   return errors.length ? { ok: false, errors } : { ok: true, catalog: parsed.data as Catalog }

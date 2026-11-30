@@ -1,18 +1,22 @@
+import { asrFor, type Installed } from '../src/main/setup'
+import { activeMeeting, initMeetings, onMeetingStart, onMeetingStop, onMeetingStopSaved, startMeeting, stopMeeting } from '../src/main/meeting'
+import { createSavedTranscriptions } from '../src/main/savedTranscription'
 import { AUDIO_SPEAKER } from '../src/shared/audioUpload'
 import { EventEmitter } from 'node:events'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Capture, encodeFrame, hookCapture, setRecordingPaused, recordingFinished, type CaptureProc } from '../src/main/capture'
-import { liveSilentMs, hookTranscription, transcribeRecorded, settleTranscription, speechLocaleFor, spokenChanged, stopTranscriptionServer, transcribing, releaseIdleSpeech } from '../src/main/asr'
+import { Capture, encodeFrame, hookCapture, setMicMuted, setRecordingPaused, recordingFinished, type CaptureProc } from '../src/main/capture'
+import { liveSilentMs, hookTranscription, transcribeRecorded, settleTranscription, transcriptPartials, speechLocaleFor, spokenChanged, stopTranscriptionServer, transcribing, releaseIdleSpeech } from '../src/main/asr'
 import type { Spoken } from '../src/shared/spoken'
 import type { TranscriptPartial } from '../src/shared/types'
 import { openStore, type Meeting, type Store } from '../src/main/store'
 import type { Line } from '../src/main/asr/transcribe'
+import { aec3 } from '../src/main/asr/aec3'
 import type { Chunk } from '../src/main/asr/chunker'
 
 // these tests are about the session around the pipeline; the echo canceller is tested on its own (aec.test.ts), and its
 // work on minutes of test audio would only make them slow on CI
-vi.mock('../src/main/asr/aec3', () => ({ loadAec3: async () => {}, aec3: () => null }))
+vi.mock('../src/main/asr/aec3', () => ({ loadAec3: async () => {}, aec3: vi.fn(() => null) }))
 
 const RATE = 16000
 const tone = (sec: number) => Float32Array.from({ length: Math.round(sec * RATE) }, (_, i) => 0.3 * Math.sin(i / 10))
@@ -48,7 +52,7 @@ const disposers: Array<() => void> = []
 afterEach(async () => { disposers.splice(0).forEach((d) => d()); await settleTranscription(2000); stopTranscriptionServer() })
 
 /** both hooks over one shared start/stop fan-out, registered in the order asked for */
-function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: (c: Chunk, heard?: (language: string, chars: number) => void) => Promise<Line[]> | Line[]; modelPath?: () => string | undefined; refresh?: (id: string) => void; holdMs?: number; queued?: (id: string) => void } = {}) {
+function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: (c: Chunk, heard?: (language: string, chars: number) => void, opts?: { partial?: boolean }) => Promise<Line[]> | Line[]; sendPartial?: (p: TranscriptPartial) => void; modelPath?: () => string | undefined; refresh?: (id: string) => void; holdMs?: number; queued?: (id: string) => void } = {}) {
   const starts: Array<(m: Meeting) => void> = [], stops: Array<(m: Meeting) => void> = []
   const onStart = (fn: (m: Meeting) => void) => { starts.push(fn); return () => {} }
   const onStop = (fn: (m: Meeting) => void) => { stops.push(fn); return () => {} }
@@ -56,7 +60,7 @@ function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: 
   const sent: string[] = [], warns: string[] = []
   const hookT = () => disposers.push(hookTranscription({
     store, modelPath: t.modelPath ?? (() => '/model.bin'), send: (s) => sent.push(`${s.track}:${s.text}`), warn: (c) => warns.push(c),
-    refresh: t.refresh, holdMs: t.holdMs, queued: t.queued, transcriber: 'transcriber' in t ? t.transcriber : async (c) => says(c), onStart, onStop, pidFile: undefined,
+    sendPartial: t.sendPartial, refresh: t.refresh, holdMs: t.holdMs, queued: t.queued, transcriber: 'transcriber' in t ? t.transcriber : async (c) => says(c), onStart, onStop, pidFile: undefined,
   }))
   const hookC = () => hookCapture({
     dirOf: (id) => `/m/${id}`, onStart, onStop, stopMeeting: (id) => stops.forEach((f) => f({ id } as Meeting)),
@@ -73,6 +77,95 @@ function rig(order: 'capture-first' | 'transcription-first', t: { transcriber?: 
 }
 
 describe('live transcription of a meeting', () => {
+  it('keeps the visible mic words until a delayed final replaces them while muted', async () => {
+    const shown: string[] = []
+    let finish!: (lines: Line[]) => void
+    const r = rig('transcription-first', { holdMs: 0, sendPartial: part => {
+      if (part.track === 'me') shown.push(part.text || r.sent.at(-1) || '')
+    }, transcriber: (c, _hear, opts) => opts?.partial
+      ? [{ track: c.track, startMs: 150, endMs: 800, text: 'Testing testing' }]
+      : new Promise(resolve => { finish = resolve }) })
+    const m = meeting()
+    r.begin(m)
+    const out = r.procs[0].proc.stdout as PassThrough
+    try {
+      r.procs[0].say('me', 0)
+      await tick()
+      expect(shown).toEqual(['Testing testing'])
+      setMicMuted(m.id, true); out.write(encodeFrame({ t: 'mic-muted', id: 1, muted: true, ms: 2000 }))
+      expect(transcriptPartials().find(p => p.track === 'me')?.text).toBe('Testing testing')
+      finish([{ track: 'me', startMs: 80, endMs: 1000, text: 'Testing, testing.' }])
+      await expect.poll(() => shown).toEqual(['Testing testing', 'Testing testing', 'me:Testing, testing.'])
+      expect(r.sent).toEqual(['me:Testing, testing.'])
+    } finally { await r.stop(m) }
+  })
+
+  it('finishes the mic audio still buffered by echo cancellation while muted', async () => {
+    const shown: string[] = []
+    vi.mocked(aec3).mockReturnValue({ analyze() {}, process(input, output) { output.set(input) }, free() {} })
+    const clock = vi.spyOn(performance, 'now')
+    clock.mockReturnValue(0)
+    const r = rig('transcription-first', { holdMs: 0, sendPartial: p => {
+      if (p.track === 'me') shown.push(p.text || r.sent.at(-1) || '')
+    }, transcriber: (c, _hear, opts) => [{ track: c.track, startMs: opts?.partial ? 150 : 80, endMs: c.startMs + c.samples.length / 16,
+      text: opts?.partial ? 'Testing testing' : 'Testing, testing.' }] })
+    const m = meeting()
+    r.begin(m)
+    const out = r.procs[0].proc.stdout as PassThrough
+    try {
+      out.write(encodeFrame({ t: 'pcm', track: 'them', ms: 0, samples: new Float32Array(800 * 16) }))
+      out.write(encodeFrame({ t: 'pcm', track: 'me', ms: 0, samples: tone(0.9) }))
+      await tick()
+      expect(shown).toEqual(['Testing testing'])
+      setMicMuted(m.id, true); out.write(encodeFrame({ t: 'mic-muted', id: 1, muted: true, ms: 900 }))
+      out.write(encodeFrame({ t: 'pcm', track: 'me', ms: 900, samples: tone(1) }))
+      clock.mockReturnValue(3000)
+      out.write(encodeFrame({ t: 'level', me: 0, them: 0 }))
+      await expect.poll(() => shown).toEqual(['Testing testing', 'Testing testing', 'me:Testing, testing.'])
+      expect(store.segments(m.id)).toMatchObject([{ startMs: 80, endMs: 900 }])
+    } finally { clock.mockRestore(); vi.mocked(aec3).mockReturnValue(null); await r.stop(m) }
+  })
+
+  it('reads both sides of a brief mute separately on the original recording clock', async () => {
+    const clips: Array<[number, number]> = []
+    const r = rig('transcription-first', { transcriber: c => {
+      clips.push([c.startMs, c.samples.length / 16])
+      return says(c)
+    } })
+    const m = meeting()
+    r.begin(m)
+    const out = r.procs[0].proc.stdout as PassThrough
+    out.write(encodeFrame({ t: 'pcm', track: 'me', ms: 0, samples: tone(0.4) }))
+    setMicMuted(m.id, true); out.write(encodeFrame({ t: 'mic-muted', id: 1, muted: true, ms: 400 }))
+    setMicMuted(m.id, false); out.write(encodeFrame({ t: 'mic-muted', id: 2, muted: false, ms: 450 }))
+    out.write(encodeFrame({ t: 'pcm', track: 'me', ms: 450, samples: tone(0.4) }))
+    out.write(encodeFrame({ t: 'pcm', track: 'me', ms: 850, samples: new Float32Array(RATE * 1.2) }))
+    await r.stop(m)
+    expect(clips.map(([start]) => start)).toEqual([0, 450])
+    expect(clips[0][1]).toBe(400)
+    expect(clips[1][1]).toBeGreaterThanOrEqual(400)
+  })
+
+  it('finishes eligible pre-mute words but fences a delayed Whisper partial after unmute', async () => {
+    const parts: TranscriptPartial[] = []
+    let finishRead!: (lines: Line[]) => void
+    const r = rig('transcription-first', { sendPartial: p => parts.push(p), transcriber: (chunk, _hear, opts) =>
+      opts?.partial ? new Promise(resolve => { finishRead = resolve }) : says(chunk) })
+    const m = meeting()
+    r.begin(m)
+    const out = r.procs[0].proc.stdout as PassThrough
+    try {
+      out.write(encodeFrame({ t: 'pcm', track: 'me', ms: 0, samples: tone(0.9) }))
+      expect(finishRead).toBeTypeOf('function')
+      setMicMuted(m.id, true); out.write(encodeFrame({ t: 'mic-muted', id: 1, muted: true, ms: 900 }))
+      setMicMuted(m.id, false); out.write(encodeFrame({ t: 'mic-muted', id: 2, muted: false, ms: 950 }))
+      finishRead([{ track: 'me', startMs: 0, endMs: 800, text: 'Old partial' }])
+      await tick()
+      expect(parts.every(p => !p.text.includes('Old partial'))).toBe(true)
+    } finally { await r.stop(m) }
+    expect(r.sent).toEqual(['me:me said it at 0'])
+  })
+
   it('only clears pending audio after transcription saves, and retains older unfinished sessions', async () => {
     const r = rig('transcription-first'), m = meeting()
     r.begin(m)
@@ -236,7 +329,7 @@ describe('whisper-server between meetings', () => {
     const make = () => {
       const rec = { urls: 0, stops: 0 }
       made.push(rec)
-      return { url: async () => { rec.urls++; return 'http://127.0.0.1:1' }, resetBudget: () => {}, wedged: async () => 'http://127.0.0.1:1', alive: async () => true, kill: () => {}, stop: async () => { rec.stops++ } } as unknown as import('../src/main/asr/server').WhisperServer
+      return { url: async () => { rec.urls++; return 'http://127.0.0.1:1' }, resetBudget: () => {}, gpuAgain: () => false, timeoutMs: () => 30_000, timed: () => {}, tooSlow: false, cpuRtf: null, wedged: async () => 'http://127.0.0.1:1', alive: async () => true, kill: () => {}, stop: async () => { rec.stops++ } } as unknown as import('../src/main/asr/server').WhisperServer
     }
     return { made, make }
   }
@@ -305,6 +398,196 @@ describe('whisper-server between meetings', () => {
   })
 })
 
+// #156: on a processor too slow for the model, live transcription gave up mid-meeting, and the audio it missed was never read
+describe('when whisper cannot keep up', () => {
+  /** a whisper-server stand-in that answers every request with one line */
+  async function inference() {
+    const { createServer } = await import('node:http')
+    const srv = createServer((q, r) => { q.resume(); q.on('end', () => r.end(JSON.stringify({ detected_language: 'english', detected_language_probability: 0.99, segments: [{ start: 0, end: 0.5, text: ' Fine words here today' }] }))) })
+    await new Promise<void>((res) => srv.listen(0, '127.0.0.1', () => res()))
+    disposers.push(() => srv.close())
+    return `http://127.0.0.1:${(srv.address() as { port: number }).port}`
+  }
+  /** stand-in servers on the processor that judge themselves too slow once they have read `slowAfter` chunks */
+  function servers(url: string, slowAfter = 1) {
+    const made: Array<{ model: string; timed: number; gpuAgain: string[] }> = []
+    const make = (model: string) => {
+      const rec = { model, timed: 0, gpuAgain: [] as string[] }
+      made.push(rec)
+      return { url: async () => url, resetBudget: () => {}, gpuAgain: (why: string) => { rec.gpuAgain.push(why); return false }, timeoutMs: () => 30_000,
+        timed: () => { rec.timed++ }, get tooSlow() { return rec.timed >= slowAfter }, cpuRtf: 1.8, cpuOnly: true, slow: () => {},
+        wedged: async () => url, alive: async () => true, kill: () => {}, stop: async () => {} } as unknown as import('../src/main/asr/server').WhisperServer
+    }
+    return { made, make }
+  }
+  function hooks(make: (model: string) => import('../src/main/asr/server').WhisperServer, smaller: string[] = [], capture = true, afterMeeting = false) {
+    const starts: Array<(m: Meeting) => void> = [], stops: Array<(m: Meeting) => void> = []
+    const warns: string[] = [], queued: string[] = []
+    disposers.push(hookTranscription({
+      store, modelPath: () => '/turbo.bin', smallerModels: () => smaller, send: () => {}, warn: (c) => warns.push(c), server: make, serverIdleMs: 60_000, holdMs: 0,
+      queued: (id) => queued.push(id), onStart: (fn) => { starts.push(fn) }, onStop: (fn) => { stops.push(fn) }, afterMeeting: () => afterMeeting,
+    }))
+    const procs: ReturnType<typeof fakeProc>[] = []
+    if (capture) hookCapture({
+      dirOf: (id) => `/m/${id}`, onStart: (fn) => { starts.push(fn); return () => {} }, onStop: (fn) => { stops.push(fn); return () => {} }, stopMeeting: () => {},
+      start: (_d, o) => { const f = fakeProc(); procs.push(f); return new Capture(f.proc, { startMs: o?.startMs }) }, join: async () => {},
+    })
+    return { warns, queued, procs, begin: (m: Meeting) => starts.forEach((f) => f(m)),
+      end: async (m: Meeting) => { stops.forEach((f) => f(m)); procs.at(-1)?.exit(0); await recordingFinished(m.id); await settleTranscription(5000) } }
+  }
+  const quietly = () => { const w = vi.spyOn(console, 'warn').mockImplementation(() => {}); return () => w.mockRestore() }
+
+  it.each([
+    { name: 'live-capable whisper', installed: { asr: '/model.bin' }, spoken: 'en' },
+    { name: 'automatic after-meeting whisper', installed: { asr: '/model.bin', asrAfterMeeting: true as const }, spoken: 'en' },
+    { name: 'stronger multilingual whisper on the processor', installed: { asr: '/base.bin', asrMulti: '/small.bin', asrMultiCpu: true as const }, spoken: 'multi' },
+    { name: 'Parakeet with after-meeting whisper', installed: { asr: '/model.bin', asrAfterMeeting: true as const }, spoken: 'en', parakeet: { model: '/parakeet.bin', lid: '/base.bin' } },
+  ].flatMap(config => (['after-call', 'manual'] as const).map(timing => ({ ...config, timing }))))('$timing with $name uses the saved queue once without live speech', async ({ installed, spoken, parakeet, timing }) => {
+    let live = false
+    initMeetings(store, () => ({ transcriptionTiming: live ? 'live' : timing }))
+    const speech = vi.fn(() => 'en-US')
+    const server = servers('http://speech.test', Infinity)
+    const fetch = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response(JSON.stringify({
+      segments: [{ start: 0, end: 0.5, text: 'A decision after lunch.' }],
+      tokens: ['▁A', '▁decision', '▁after', '▁lunch.'].map((text, i) => ({ text, start: i * 0.1, end: i * 0.1 + 0.1, logprob: -0.01 })),
+    })))
+    const proc = fakeProc()
+    const start = vi.fn(() => new Capture(proc.proc))
+    hookCapture({ dirOf: () => '/synthetic', onStart: fn => disposers.push(onMeetingStart(fn)),
+      onStop: fn => disposers.push(onMeetingStop(fn)), stopMeeting, speech, start, join: async () => {} })
+    const selected = asrFor(installed, spoken as Spoken)
+    const warn = vi.fn()
+    disposers.push(hookTranscription({ store, modelPath: () => selected.path, cpuOnly: () => selected.cpu,
+      afterMeeting: () => selected.afterMeeting, spoken: () => spoken as Spoken, parakeet: () => parakeet,
+      server: server.make, warn, send: () => {} }))
+    const summarize = vi.fn()
+    const jobs = createSavedTranscriptions({ store, ready: () => true, recording: () => !!activeMeeting(),
+      tracks: async id => { await recordingFinished(id); return { them: (async function* () { yield tone(1) })() } },
+      transcribe: (id, tracks, options) => transcribeRecorded(id, tracks, undefined, options), summarize, changed: () => {} })
+    disposers.push(onMeetingStopSaved(() => jobs.resume()))
+    const m = startMeeting({ title: 'Lunch', app: null, event: null })
+    try {
+      live = true
+      proc.say('them', 0)
+      await tick()
+      expect(start).toHaveBeenCalledOnce()
+      expect(speech).not.toHaveBeenCalled()
+      expect(server.made).toHaveLength(0)
+      expect(fetch).not.toHaveBeenCalled()
+      expect(store.segments(m.id)).toEqual([])
+      expect(summarize).not.toHaveBeenCalled()
+      stopMeeting(m.id)
+      if (timing === 'manual') {
+        await recordingFinished(m.id);await jobs.pump()
+        expect(server.made).toHaveLength(0);expect(fetch).not.toHaveBeenCalled()
+        expect(summarize).not.toHaveBeenCalled()
+        await jobs.start(m.id)
+      }
+      await vi.waitFor(() => expect(summarize).toHaveBeenCalledExactlyOnceWith(m.id))
+      expect(server.made.map(s => s.model)).toEqual(parakeet ? [selected.path, parakeet.model, parakeet.lid] : [selected.path])
+      expect(warn).not.toHaveBeenCalled()
+      expect(store.segments(m.id)).toMatchObject([{ track: 'them', text: 'A decision after lunch.' }])
+      expect(store.meeting(m.id)).toMatchObject({ transcriptionState: 'done' })
+      expect(store.meeting(m.id)?.transcriptionPending).toBeFalsy()
+      expect(store.meeting(m.id)?.transcriptionDeferred).toBeFalsy()
+      await jobs.pump()
+      expect(summarize).toHaveBeenCalledExactlyOnceWith(m.id)
+    } finally {
+      jobs.shutdown()
+      if (activeMeeting()) stopMeeting(m.id)
+      await recordingFinished(m.id)
+      fetch.mockRestore()
+    }
+  })
+
+  it('too slow on the processor with no smaller model: live transcription pauses, says so, and the saved recording finishes it', async () => {
+    const restore = quietly()
+    const s = servers(await inference())
+    const h = hooks(s.make)
+    const m = meeting()
+    h.begin(m)
+    h.procs[0].say('them', 500)
+    await vi.waitFor(() => expect(h.warns).toEqual(['live-paused']))
+    h.procs[0].say('them', 4000)
+    await tick()
+    await h.end(m)
+    expect(store.segments(m.id).map((x) => x.startMs)).toEqual([500])
+    expect(store.meeting(m.id)?.transcriptionState).toBe('queued')
+    expect(h.queued).toEqual([m.id])
+    restore()
+  })
+
+  it('the speed check found no model that keeps up live: the meeting records, says so, nothing is read live, and the saved recording gives the transcript', async () => {
+    const restore = quietly()
+    const s = servers(await inference(), Infinity)
+    const h = hooks(s.make, [], true, true)
+    const m = meeting()
+    h.begin(m)
+    h.procs[0].say('them', 500)
+    h.procs[0].say('me', 3000)
+    await vi.waitFor(() => expect(h.warns).toEqual(['live-paused']))
+    await h.end(m)
+    expect(store.segments(m.id)).toEqual([])
+    expect(s.made.every((x) => x.timed === 0)).toBe(true)
+    expect(store.meeting(m.id)?.transcriptionState).toBe('queued')
+    expect(h.queued).toEqual([m.id])
+    restore()
+  })
+
+  it('too slow on the processor with a smaller model on disk: that one takes over and live transcription goes on', async () => {
+    const restore = quietly()
+    const s = servers(await inference())
+    const h = hooks(s.make, ['/small.bin'])
+    const m = meeting()
+    h.begin(m)
+    h.procs[0].say('them', 500)
+    await vi.waitFor(() => expect(s.made.map((x) => x.model)).toEqual(['/turbo.bin', '/small.bin']))
+    h.procs[0].say('them', 4000)
+    await vi.waitFor(() => expect(s.made[1].timed).toBe(1))
+    // the smaller one is too slow as well: nothing smaller is left, so it pauses
+    expect(h.warns).toEqual(['live-paused'])
+    await h.end(m)
+    expect(store.segments(m.id).map((x) => x.startMs)).toEqual([500, 4000])
+    restore()
+  })
+
+  it('a chunk that got no lines: the lines after it on that track go, and the saved recording reads the track again from there', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const restore = quietly()
+    const refreshed: string[] = []
+    const r = rig('transcription-first', { refresh: (id) => refreshed.push(id), holdMs: 0, transcriber: async (c) => { if (c.track === 'them' && c.startMs === 4000) throw new Error('boom'); return says(c) } })
+    const m = meeting()
+    r.begin(m)
+    r.procs[0].say('them', 500); r.procs[0].say('me', 500)
+    await tick()
+    r.procs[0].say('them', 4000)
+    await tick()
+    r.procs[0].say('them', 8000); r.procs[0].say('me', 8000)
+    await tick()
+    await r.stop(m)
+    expect(store.segments(m.id, { hidden: true }).map((x) => `${x.track}@${x.startMs}`).sort()).toEqual(['me@500', 'me@8000', 'them@500'])
+    expect(store.meeting(m.id)?.transcriptionState).toBe('queued')
+    expect(refreshed).toContain(m.id)
+    errors.mockRestore(); restore()
+  })
+
+  it('the graphics card gets another chance at each meeting and before a saved recording, never while another meeting uses the server', async () => {
+    const s = servers('http://127.0.0.1:1', Infinity)
+    const h = hooks(s.make, [], false)
+    const a = meeting()
+    h.begin(a)
+    const b = meeting()
+    h.begin(b)
+    expect(s.made[0].gpuAgain).toEqual(['a new meeting'])
+    await h.end(a); await h.end(b)
+    const c = meeting()
+    store.updateMeeting(c.id, { state: 'stopped', transcriptionPending: true })
+    async function* none(): AsyncGenerator<Float32Array> { yield new Float32Array(0) }
+    await transcribeRecorded(c.id, { them: none() })
+    expect(s.made[0].gpuAgain).toEqual(['a new meeting', 'a saved recording'])
+  })
+})
+
 describe('the spoken language picked', () => {
   /** Apple's speech on a Mac with English and Spanish models, the last meeting in Spanish */
   async function speechRig(spoken: () => Spoken) {
@@ -328,6 +611,25 @@ describe('the spoken language picked', () => {
     const speak = (text: string) => (procs[0].proc.stdout as PassThrough).write(encodeFrame({ t: 'speech', track: 'them', final: false, startMs: 0, endMs: 900, text }))
     return { m, procs, parts, speak, stop: async () => { stops.forEach((f) => f(m)); procs[0].exit(0); await recordingFinished(m.id); await settleTranscription(2000) } }
   }
+
+  it('keeps the live mic partial and ignores delayed Apple words across a short mute', async () => {
+    const r = await speechRig(() => 'en')
+    const out = r.procs[0].proc.stdout as PassThrough
+    const say = (track: 'me' | 'them', startMs: number, text: string) =>
+      out.write(encodeFrame({ t: 'speech', track, final: false, startMs, endMs: startMs + 200, text }))
+    try {
+      say('me', 100, 'Before'); say('them', 200, 'Remote')
+      setMicMuted(r.m.id, true); out.write(encodeFrame({ t: 'mic-muted', id: 1, muted: true, ms: 350 }))
+      out.write(encodeFrame({ t: 'speech-ready', tracks: ['them'] }))
+      say('me', 100, 'Late mic reading'); say('them', 350, 'Remote continues')
+      expect(r.parts.filter(p => p.track === 'me').map(p => p.text)).toEqual(['Before', 'Before'])
+      setMicMuted(r.m.id, false); out.write(encodeFrame({ t: 'mic-muted', id: 2, muted: false, ms: 400 }))
+      out.write(encodeFrame({ t: 'speech-ready', tracks: ['me', 'them'] }))
+      say('me', 100, 'Old interval'); say('me', 450, 'After')
+      expect(r.parts.filter(p => p.track === 'me').at(-1)?.text).toBe('Before After')
+      expect(r.parts.filter(p => p.track === 'them').at(-1)?.text).toBe('Remote continues')
+    } finally { await r.stop() }
+  })
 
   it("English only: Apple's speech listens in English, in the interface's region, whatever the last meeting was in", async () => {
     const r = await speechRig(() => 'en')
@@ -463,13 +765,14 @@ describe('a meeting recorded before the speech model was in (#30)', () => {
 
 
 describe('live silence for call detection', () => {
-  it('requires fresh input on both tracks and resets for either voice, pause, gaps and live words', async () => {
+  it.each([false, true])('requires fresh audio and resets for voices, pause and gaps (deferred %s)', async deferred => {
     let now = 10_000, ms = 0
     const time = vi.spyOn(Date, 'now').mockImplementation(() => now)
     const r = rig('transcription-first', { transcriber: () => [] }), m = meeting()
-    r.begin(m)
+    if (deferred) store.updateMeeting(m.id, { transcriptionDeferred: true, transcriptionPending: true })
+    r.begin(store.meeting(m.id)!)
     const output = r.procs[0].proc.stdout as PassThrough
-    const frame = (voice?: 'me' | 'them', tracks = ['me', 'them'] as const) => {
+    const frame = (voice?: 'me' | 'them', tracks: readonly ('me' | 'them')[] = ['me', 'them']) => {
       now += 100; ms += 100
       for (const track of tracks) output.write(encodeFrame({ t: 'pcm', track, ms, samples: voice === track ? tone(0.1) : new Float32Array(1600) }))
     }
@@ -490,13 +793,21 @@ describe('live silence for call detection', () => {
       now += 3001; expect(liveSilentMs(m.id)).toBe(0)
       frame(); expect(liveSilentMs(m.id)).toBe(0)
       quiet(610)
-      output.write(encodeFrame({ t: 'speech', track: 'me', final: false, text: 'Still talking', startMs: ms, endMs: ms + 100 }))
-      expect(liveSilentMs(m.id)).toBe(0)
+      if (!deferred) {
+        output.write(encodeFrame({ t: 'speech', track: 'me', final: false, text: 'Still talking', startMs: ms, endMs: ms + 100 }))
+        expect(liveSilentMs(m.id)).toBe(0)
+      }
       quiet(610)
       // One missing track is unknown input, not a quiet conversation.
       for (let i = 0; i < 31; i++) { now += 100; ms += 100; output.write(encodeFrame({ t: 'pcm', track: 'me', ms, samples: new Float32Array(1600) })) }
       expect(liveSilentMs(m.id)).toBe(0)
       frame(); expect(liveSilentMs(m.id)).toBe(0)
+      setMicMuted(m.id, true)
+      output.write(encodeFrame({ t: 'mic-muted', id: 1, muted: true, ms }))
+      expect(liveSilentMs(m.id)).toBe(0)
+      for (let i = 0; i < 610; i++) frame(undefined, ['them'])
+      expect(liveSilentMs(m.id)).toBeGreaterThanOrEqual(60_000)
+      frame('them', ['them']); expect(liveSilentMs(m.id)).toBe(0)
     } finally { time.mockRestore(); await r.stop(m) }
     expect(liveSilentMs(m.id)).toBe(0)
   })

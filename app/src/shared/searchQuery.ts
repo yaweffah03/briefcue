@@ -22,16 +22,22 @@ export type SearchOptions = { now?: Date; locale?: string; language?: string; pe
 const stopWords = new Set(['with', 'about', 'from', 'on', 'the', 'a', 'and', 'meeting'])
 export const searchWords = (text: string) => text.toLocaleLowerCase().split(/[^\p{L}\p{N}]+/u).filter(w => w && !stopWords.has(w))
 const parsers: Record<string, Chrono> = { en, de, fr, ja, pt, nl, ru, es, uk, it, sv, fi, vi, id, ar, 'zh-cn': hans, 'zh-tw': hant }
+// English in a day-first region (en-GB, nl-BE). Chrono's GB reads 10/11 as 10 November, but also takes the two digits after
+// a month name for a year, so "nov 10" had no day. Only its numeric parsers are used; month names are read as in US English.
+const dayFirstEn = en.clone()
+dayFirstEn.parsers = en.parsers.map((p, i) => 'shouldSkipYearLikeDate' in p ? p : GB.parsers[i])
 
 /** Calendar boundaries use local dates, including days that are not 24 hours long. */
 export function parseSearchQuery(query: string, { now = new Date(), locale = new Intl.DateTimeFormat().resolvedOptions().locale, language = locale }: SearchOptions = {}) {
+  let jumpAt: number | undefined
   let date: SearchDate | undefined
   let dateSpan: { start: number; end: number } | undefined
   let text = query
   const day = (offset = 0) => new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset)
-  const consume = (span: { start: number; end: number }, start: Date, end: Date) => {
+  const consume = (span: { start: number; end: number }, start: Date, end: Date, calendarStart = start.getTime()) => {
     if (!Number.isFinite(start.getTime()) || !Number.isFinite(end.getTime()) || end <= start) return
     date = { start: start.getTime(), end: end.getTime() }
+    if (new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1).getTime() === date.end) jumpAt = calendarStart
     dateSpan = span
     text = (query.slice(0, span.start) + ' ' + query.slice(span.end)).replace(/\s+/g, ' ').trim()
   }
@@ -58,7 +64,7 @@ export function parseSearchQuery(query: string, { now = new Date(), locale = new
     const dayFirst = fields.indexOf('day') < fields.indexOf('month')
     const lang = language.toLowerCase()
     let parser = parsers[lang] ?? parsers[lang.split('-')[0]] ?? en
-    if (parser === en && dayFirst) parser = GB
+    if (parser === en && dayFirst) parser = dayFirstEn
     const midnight = (c: ParsedComponents) => new Date(c.get('year')!, c.get('month')! - 1, c.get('day')!)
     for (const result of parser.parse(query, now)) {
       const start = midnight(result.start), last = midnight(result.end ?? result.start)
@@ -72,16 +78,20 @@ export function parseSearchQuery(query: string, { now = new Date(), locale = new
         span.start = inMonth.index
       } else if (weekdayOnly) {
         // A bare weekday within other words may be a title; standalone weekdays and explicit modifiers are dates.
-        if (/^\p{L}+\.?$/u.test(result.text.trim()) && query.trim() !== result.text.trim()) continue
+        const on = /\bon\s+$/i.exec(before)
+        if (on) span.start = on.index
+        else if (/^\p{L}+\.?$/u.test(result.text.trim()) && query.trim() !== result.text.trim()) continue
         if (start > day() && !/\b(next|this)\b/i.test(result.text)) {
           start.setDate(start.getDate() - 7); last.setDate(last.getDate() - 7)
         }
       } else if (!result.start.isCertain('day')) continue
-      if (parser === en || parser === GB) {
+      if (parser === en || parser === dayFirstEn) {
         // Chrono accepts swapped numeric fields; keep the user's regional month/day order unambiguous.
         const numeric = [...result.text.matchAll(/\b(\d{1,2})\/(\d{1,2})(?:\/\d{4})?\b/g)]
         if (numeric.some(m => Number(m[dayFirst ? 2 : 1]) > 12)) continue
       }
+      // Go to uses the parsed calendar day. Meeting history searches the most recent occurrence.
+      const calendarStart = start.getTime()
       if (result.start.isCertain('month') && !result.start.isCertain('year') && !result.end?.isCertain('year') && start > day()) {
         const month = start.getMonth(), lastMonth = last.getMonth()
         start.setFullYear(start.getFullYear() - 1); last.setFullYear(last.getFullYear() - 1)
@@ -93,11 +103,11 @@ export function parseSearchQuery(query: string, { now = new Date(), locale = new
       }
       const end = monthOnly ? new Date(start.getFullYear(), start.getMonth() + 1, 1)
         : new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1)
-      consume(span, start, end)
+      consume(span, start, end, calendarStart)
       if (date) break
     }
   }
-  return { text, words: searchWords(text), date, ...(dateSpan ? { dateSpan } : {}) }
+  return { text, words: searchWords(text), date, jumpAt, ...(dateSpan ? { dateSpan } : {}) }
 }
 
 /** A single insertion, deletion or substitution; short words stay exact. */

@@ -35,6 +35,8 @@ export interface CatalogModel {
   lastResort?: boolean
   /** a squeezed build of this other model: offered only where that one doesn't run well */
   squeezedOf?: string
+  /** off a Mac, only where the graphics card holds most of it: on the processor it reads a meeting far too slowly (#32) */
+  gpuOnly?: boolean
   /** one-line trade-off shown in the model list, e.g. "Very fast, less capable" */
   description?: string
   builds: CatalogBuild[]
@@ -55,6 +57,16 @@ export interface CatalogAsr {
   gpuOnly?: boolean
   /** Windows and Linux only, picked by the speed check when nothing better keeps up; never on a Mac */
   lastResort?: boolean
+}
+
+/**
+ * Parakeet TDT (a ggml file run by parakeet-server): the speech model for the languages it covers. languageId names the
+ * small whisper in `asr` that hears which language a track is in, so Parakeet only gets the ones it knows.
+ */
+export interface CatalogParakeet extends CatalogAsr {
+  languageId: string
+  /** the credit its licence asks for (CC-BY-4.0), with the note that the weights are converted */
+  attribution: string
 }
 
 /** The embedding model for meaning search across meetings: one GGUF file, run by the notes model's worker */
@@ -96,7 +108,10 @@ export interface Catalog {
   models: CatalogModel[]
   whisperCpp: { tag: string; commit: string }
   asr: CatalogAsr[]
+  /** left out: whisper reads every language */
+  parakeet?: CatalogParakeet
   whisperServer: CatalogBinary
+  parakeetServer?: CatalogBinary
   embedding: CatalogEmbedding
 }
 

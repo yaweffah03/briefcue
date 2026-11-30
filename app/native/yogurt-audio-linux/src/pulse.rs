@@ -16,10 +16,11 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Source { pub name: String, pub description: String, pub monitor: bool }
+/// index: the server's number for it, new each time the device is built again (a Bluetooth profile switch)
+pub struct Source { pub name: String, pub description: String, pub monitor: bool, pub index: u32 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Snapshot {
@@ -36,6 +37,8 @@ impl Snapshot {
     pub fn mics(&self) -> impl Iterator<Item = &Source> { self.sources.iter().filter(|s| !s.monitor) }
     /// The default input, when it is a real mic (with no mic, PulseAudio makes a monitor the default)
     pub fn default_mic(&self) -> Option<&Source> { self.default_source.as_deref().and_then(|n| self.mic(n)) }
+    /// The server's index for the source (mic or monitor) with this name
+    pub fn index_of(&self, name: &str) -> Option<u32> { self.sources.iter().find(|s| s.name == name).map(|s| s.index) }
     /// What to record the computer's sound from: the default output's monitor
     pub fn monitor(&self) -> String {
         match &self.default_sink { Some(s) => format!("{s}.monitor"), None => "@DEFAULT_MONITOR@".into() }
@@ -84,7 +87,7 @@ fn refresh(ml: &mut Mainloop, ctx: &Context) -> Option<Snapshot> {
         ListResult::Item(s) => {
             if let Some(name) = s.name.as_ref() {
                 let description = s.description.as_ref().map(|d| d.to_string()).unwrap_or_else(|| name.to_string());
-                l2.borrow_mut().push(Source { name: name.to_string(), description, monitor: s.monitor_of_sink.is_some() });
+                l2.borrow_mut().push(Source { name: name.to_string(), description, monitor: s.monitor_of_sink.is_some(), index: s.index });
             }
         }
         ListResult::Error => f2.set(true),
@@ -149,7 +152,7 @@ pub const CHUNK: usize = 4800;
 
 /// Opens a record stream on device (None: the default input, which the server moves along when the default
 /// changes). on_audio gets each buffer; on_lost once if the stream breaks. None when it can't be opened.
-pub fn capture(device: Option<String>, stream_name: &'static str, on_audio: impl Fn(Vec<f32>) + Send + 'static, on_lost: impl FnOnce() + Send + 'static) -> Option<Capture> {
+pub fn capture(device: Option<String>, stream_name: &'static str, on_audio: impl Fn(Vec<f32>, Option<Instant>) + Send + 'static, on_lost: impl FnOnce() + Send + 'static) -> Option<Capture> {
     let stop = Arc::new(AtomicBool::new(false));
     let stop2 = stop.clone();
     let (tx, rx) = sync_channel::<Result<(), String>>(1);
@@ -173,7 +176,12 @@ pub fn capture(device: Option<String>, stream_name: &'static str, on_audio: impl
                 return;
             }
             if stop2.load(Ordering::SeqCst) { break }
-            on_audio(raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect());
+            let read = Instant::now();
+            // A wakeup can deliver old microphone audio buffered by the sound server.
+            let heard = if stream_name == "microphone" {
+                s.get_latency().ok().and_then(|latency| read.checked_sub(Duration::from_micros(latency.0 + 100_000)))
+            } else { None };
+            on_audio(raw.chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect(), heard);
         }
     });
     match rx.recv_timeout(Duration::from_secs(5)) {
@@ -187,7 +195,7 @@ pub fn capture(device: Option<String>, stream_name: &'static str, on_audio: impl
 mod tests {
     use super::*;
 
-    fn src(name: &str, monitor: bool) -> Source { Source { name: name.into(), description: format!("{name} desc"), monitor } }
+    fn src(name: &str, monitor: bool) -> Source { Source { name: name.into(), description: format!("{name} desc"), monitor, index: 0 } }
 
     #[test]
     fn mics_leave_out_monitors() {

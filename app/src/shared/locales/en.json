@@ -1,4 +1,6 @@
 {
+  "Record": "Record",
+  "Search meetings": "Search meetings",
   "Hide sidebar": "Hide sidebar",
   "Show sidebar": "Show sidebar",
   "Folders": "Folders",
@@ -19,6 +21,8 @@
   "Stop": "Stop",
   "Stopping…": "Stopping…",
   "Stop recording": "Stop recording",
+  "Stop recording and quit?": "Stop recording and quit?",
+  "Stop and Quit": "Stop and Quit",
   "Add “{credit}”": "Add “{credit}”",
   "On copied summaries and saved Markdown files.": "On copied summaries and saved Markdown files.",
   "Stop recording when the call ends": "Stop recording when the call ends",
@@ -76,6 +80,10 @@
   "{count} meetings": {
     "one": "1 meeting",
     "other": "{count} meetings"
+  },
+  "Meetings you remove stay in the Trash for {count} days, then they're deleted for good.": {
+    "one": "Meetings you remove stay in the Trash for {count} day, then they're deleted for good.",
+    "other": "Meetings you remove stay in the Trash for {count} days, then they're deleted for good."
   },
   "Meetings in the Trash are deleted for good after {count} days, with their recordings.": {
     "one": "Meetings in the Trash are deleted for good after 1 day, with their recordings.",
@@ -292,5 +300,48 @@
   "Send feedback": "Send feedback",
   "Help and settings": "Help and settings",
   "Yogurt menu": "Yogurt menu",
-  "Restart to update · {version}": "Restart to update · {version}"
+  "Restart to update · {version}": "Restart to update · {version}",
+  "Mic is still off. Try again.": "Mic is still off. Try again.",
+  "Mute my mic in Yogurt": "Mute my mic in Yogurt",
+  "Muting mic…": "Muting mic…",
+  "Mic off in Yogurt": "Mic off in Yogurt",
+  "Unmute my mic in Yogurt": "Unmute my mic in Yogurt",
+  "Unmuting mic…": "Unmuting mic…",
+  "Unmute my mic": "Unmute my mic",
+  "Mic will stay off on resume": "Mic will stay off on resume",
+  "Mute my mic": "Mute my mic",
+  "Mic on in Yogurt": "Mic on in Yogurt",
+  "Mic mute couldn’t be confirmed.": "Mic mute couldn’t be confirmed.",
+  "Mic off. Yogurt can’t hear call audio.": "Mic off. Yogurt can’t hear call audio.",
+  "Connections": "Connections",
+  "Storage & backup": "Storage & backup",
+  "Closing the window keeps Yogurt running.": "Closing the window keeps Yogurt running.",
+  "Detect meetings automatically": "Detect meetings automatically",
+  "Automatic meeting detection is off.": "Automatic meeting detection is off.",
+  "Turn on Detect meetings automatically in Notifications to use this.": "Turn on Detect meetings automatically in Notifications to use this.",
+  "Recording & notes": "Recording & notes",
+  "Back to app": "Back to app",
+  "Search settings": "Search settings",
+  "No settings match": "No settings match",
+  "Remind me to tell others I’m recording": "Remind me to tell others I’m recording",
+  "Start and finish recordings yourself. Yogurt won’t open when a call starts.": "Start and finish recordings yourself. Yogurt won’t open when a call starts.",
+  "System notifications": "System notifications",
+  "Microphone access": "Microphone access",
+  "Yogurt will transcribe this call after you stop recording.": "Yogurt will transcribe this call after you stop recording.",
+  "Available when the transcript is ready.": "Available when the transcript is ready.",
+  "Added {count} meetings": {
+    "one": "Added 1 meeting",
+    "other": "Added {count} meetings"
+  },
+  "During the call": "During the call",
+  "After the call": "After the call",
+  "Manually": "Manually",
+  "Yogurt transcribes while you record.": "Yogurt transcribes while you record.",
+  "Yogurt transcribes after you stop recording.": "Yogurt transcribes after you stop recording.",
+  "You can transcribe each call when you are ready.": "You can transcribe each call when you are ready.",
+  "Yogurt writes a summary when the transcript is ready.": "Yogurt writes a summary when the transcript is ready.",
+  "You can generate each summary when you are ready.": "You can generate each summary when you are ready.",
+  "You can transcribe this call when you are ready.": "You can transcribe this call when you are ready.",
+  "You can generate a summary when you are ready.": "You can generate a summary when you are ready.",
+  "Battery, live transcript": "Battery, live transcript"
 }

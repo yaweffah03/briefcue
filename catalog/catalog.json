@@ -124,6 +124,7 @@
       "minAppVersion": "0.1.0",
       "addedAt": "2026-10-21",
       "starter": false,
+      "gpuOnly": true,
       "builds": [
         {
           "quant": "Q4_0",
@@ -230,11 +231,29 @@
       "minMemGB": 0
     }
   ],
+  "parakeet": {
+    "id": "parakeet-tdt-0.6b-v3-q8_0",
+    "name": "Parakeet TDT 0.6B v3",
+    "license": "CC-BY-4.0",
+    "attribution": "Parakeet TDT 0.6B v3 by NVIDIA (https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), licensed under CC BY 4.0. Yogurt downloads converted weights: the GGML q8_0 file from ggml-org/parakeet-GGUF, converted from NVIDIA's original and quantized to 8 bits.",
+    "url": "https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin",
+    "sha256": "4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e",
+    "sizeGB": 0.67,
+    "bytes": 668757119,
+    "minMemGB": 0,
+    "languageId": "whisper-base-q5_1"
+  },
   "whisperServer": {
     "id": "whisper-server",
     "tag": "v1.9.5",
     "bundled": true,
     "note": "Built by app/scripts/native.sh from whisper.cpp at the commit under whisperCpp and shipped inside the app, so setup downloads nothing for it"
+  },
+  "parakeetServer": {
+    "id": "parakeet-server",
+    "tag": "v1.9.5",
+    "bundled": true,
+    "note": "Built by app/scripts/native.sh and whisper-build.mjs from app/native/parakeet-server inside whisper.cpp at the commit under whisperCpp (its own parakeet.h), and shipped inside the app"
   },
   "embedding": {
     "id": "embeddinggemma-300m-q8_0",

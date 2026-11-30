@@ -1,4 +1,5 @@
-import { AudioLines, CalendarDays, Mic, PhoneOff, Plus, Video, X } from './Icons'
+import { AudioLines, CalendarDays, Check, FileText, Mic, PhoneOff, Plus, Video, X } from './Icons'
+import type { GranolaStatus } from '../../../shared/granola'
 import type { PermissionKind } from '../../../shared/types'
 import { AppIcon, Logo } from './Logo'
 import { t } from '../../../shared/i18n'
@@ -92,6 +93,19 @@ function CalendarArt() {
       </div>
     </div>
   )
+}
+
+export function GranolaArt({ status }: { status?: GranolaStatus }) {
+  const result = status?.result
+  const progress = result ? result.added + result.skipped + result.failures.length : 0
+  return <div className="ob-scene"><div className="ob-card ob-import-list">
+    <div className="ob-card-head"><Logo size={16} />{t('Your meetings')}<span role="status">{result && (status.phase === 'idle'
+      ? t('Added {count} meetings', { count: result.added })
+      : t('{current} of {count}', { current: progress, count: result.total }))}</span></div>
+    {status?.recent.length ? <ul>{status.recent.map(meeting => <li key={meeting.id} className="ob-import-row">
+      <FileText size={16} aria-hidden="true" /><span title={meeting.title}>{meeting.title}</span><Check size={15} aria-hidden="true" />
+    </li>)}</ul> : <div className="ob-import-empty"><FileText size={14} aria-hidden="true" /><p>{t('Imported meetings will appear here.')}</p></div>}
+  </div></div>
 }
 
 /** A still example of the reminder that appears when a call starts. */

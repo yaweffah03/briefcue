@@ -10,7 +10,7 @@ Download Yogurt from [GitHub Releases](https://github.com/FrigadeHQ/yogurt/relea
 - **Windows:** Windows 10 version 2004 or later, x64. Run the `.exe` installer. It's signed by Frigade Inc.
 - **Linux:** x64, Ubuntu 22.04 or a compatible newer system, with PulseAudio or PipeWire. Make the `.AppImage` executable in its file properties, then open it. If it doesn't open, install FUSE 2 first: `sudo apt install libfuse2` on Ubuntu 22.04, `sudo apt install libfuse2t64` on 24.04 and newer. GNOME needs the AppIndicator extension to show the tray icon.
 
-On first run, Yogurt downloads the models it needs. Windows and Linux also check transcription speed and stop setup if the computer cannot keep up. Recording works as soon as setup finishes. The notes model keeps downloading in the background, and notes and questions work offline once it's in. Calendar access and speaker names from calls are available on Mac only.
+On first run, Yogurt downloads the models it needs. Windows and Linux also check transcription speed; a computer that can't transcribe live still records, and its meetings are transcribed right after they end. Where only a small speech model keeps up live, meetings in other languages (Multi-language) are transcribed right after they end with a better one. Recording works as soon as setup finishes. The notes model keeps downloading in the background, and notes and questions work offline once it's in. Calendar access and speaker names from calls are available on Mac only.
 
 ## Mac permissions
 
@@ -23,6 +23,20 @@ The other permissions are optional:
 - **Accessibility:** read speaker names from supported call apps.
 
 If a permission is off, use its button in Yogurt's Settings to open the right system pane. After changing it, return to Yogurt. Recording always waits for your click.
+
+## Linux: Bluetooth headsets
+
+With PipeWire, a Bluetooth headset switches from music mode to hands-free mode when an app records from its microphone. The headset's sound output is rebuilt during the switch, so the call app can lose its devices for a moment, and both sides sound lower quality while hands-free is on. Yogurt keeps recording through the switch.
+
+If your call keeps dropping its devices, turn the automatic switch off and use your computer's built-in microphone. Create `~/.config/wireplumber/wireplumber.conf.d/51-no-bt-autoswitch.conf` with:
+
+```
+wireplumber.settings = {
+  bluetooth.autoswitch-to-headset-profile = false
+}
+```
+
+Then run `systemctl --user restart wireplumber` and reconnect the headset. This is for WirePlumber 0.5 and newer (`wireplumber --version`). On 0.4, set `["media-role.use-headset-profile"] = false` in `bluetooth_policy.policy` in a copy of `policy.lua.d/10-default-policy.lua` under `~/.config/wireplumber/`.
 
 ## Privacy
 
@@ -63,3 +77,5 @@ Removing the app keeps your data. To remove that too, export a backup if you wan
 ## Report a problem
 
 [Open a GitHub issue](https://github.com/FrigadeHQ/yogurt/issues) with your operating system, Yogurt version, what you did, what you expected and what happened. Leave private meeting content out of screenshots and reports.
+
+Yogurt keeps a log on your computer, in the `logs` folder inside the Yogurt data folder listed above: `main.log` is the newest, and `main.old.log` holds what came before it. Attaching both helps a lot.

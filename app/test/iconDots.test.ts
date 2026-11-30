@@ -1,7 +1,7 @@
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { expect, it } from 'vitest'
-import { CalendarDays, CircleAlert, Ellipsis, Info, List, Moon, Palette, Sun, Target, TriangleAlert, Video } from '../src/renderer/src/components/Icons'
+import { CalendarDays, CircleAlert, Ellipsis, Info, List, Lock, Moon, Palette, Sun, Target, TriangleAlert, Video } from '../src/renderer/src/components/Icons'
 
 it('paints every dot interior even when a display magnifies the icon', () => {
   const glyphs = { Ellipsis: [Ellipsis, 3], List: [List, 3], CalendarDays: [CalendarDays, 5],
@@ -32,4 +32,11 @@ it('keeps the three rings of the Goals target open', () => {
   expect(paths).toHaveLength(3)
   expect(paths.every(d => d.endsWith('Z'))).toBe(true)
   expect(html).not.toContain('fill="currentColor"')
+})
+
+it('keeps the privacy padlock body, shackle and keyhole stroke', () => {
+  const html = renderToStaticMarkup(createElement(Lock))
+  expect(html.match(/<path\b/g)).toHaveLength(3)
+  expect(html).toContain('d="M12 14V17.0023"')
+  expect(html).not.toContain('<circle')
 })

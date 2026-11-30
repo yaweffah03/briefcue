@@ -8,7 +8,7 @@
 # from updates; latest*.yml must never name them.
 # Running it by hand (Actions → Release → Run workflow) only builds: the files are attached to the run, nothing is published.
 # Windows and Linux are built by preview.yml, with the same checks (helpers run from the install folder, whisper-server
-# transcribes); the Mac steps are below.
+# and parakeet-server transcribe); the Mac steps are below.
 name: Release
 
 on:
@@ -124,6 +124,27 @@ jobs:
           node app/scripts/asar-check.mjs app/dist/mac-arm64/Yogurt.app/Contents/Resources/app.asar
           pnpm -C app exec electron scripts/engine-smoke.cjs dist/mac-arm64/Yogurt.app/Contents/Resources/app.asar
           if [ "$SIGNED" = true ]; then codesign --verify --deep --strict app/dist/mac-arm64/Yogurt.app; fi
+      # the speech programs as packaged (and signed): whisper-server is there, and parakeet-server reads a clip with the
+      # model the catalog pins, the way a Mac runs it (Metal). A runner whose graphics can't do that says so and is
+      # checked on the processor instead; every Mac also tries it on its own graphics before using it (setup.ts)
+      - name: Parakeet model for the check (cached)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/parakeet
+          key: parakeet-tdt-0.6b-v3-q8_0-35156454
+      - name: The packaged parakeet-server transcribes
+        timeout-minutes: 15
+        run: |
+          bin=app/dist/mac-arm64/Yogurt.app/Contents/Resources/bin
+          test -x "$bin/whisper-server" && test -x "$bin/parakeet-server"
+          mkdir -p "$RUNNER_TEMP/parakeet"
+          f="$RUNNER_TEMP/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin"; sum=4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
+          [ "$(shasum -a 256 "$f" 2>/dev/null | cut -d' ' -f1)" = "$sum" ] || curl -sSfL --retry 3 -o "$f" https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+          [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "$sum" ]
+          smoke() { node app/scripts/whisper-smoke.mjs --engine parakeet "$@" --bin "$bin/parakeet-server" --model "$f" \
+            --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --silence --runs 1; }
+          if smoke --label packaged-parakeet-metal; then echo "::notice::the packaged parakeet-server transcribes on this runner's graphics (Metal)"
+          else echo "::warning::the packaged parakeet-server did not transcribe on this runner's graphics; checking it on the processor"; smoke --cpu --label packaged-parakeet-cpu; fi
       # the app inside is notarized by electron-builder; the disk image is checked when downloaded too
       - name: Notarize the disk image
         env:

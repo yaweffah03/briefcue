@@ -1,7 +1,9 @@
+import { readDraftLines } from './store'
+import { segmentSpeaker } from './speakerName'
 import { migrateMeetingChats } from './library/store'
 import backupFormat from '../shared/backupFormat.json'
 import { backfillPeople, mergePeople } from './people'
-import { ownAddress } from '../shared/people'
+import { normalizedEmail } from '../shared/people'
 import { constants, existsSync } from 'node:fs'
 import { cp, lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -107,7 +109,8 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
         for (const row of p.read.all(id) as Row[]) {
           // a meeting that was recording when the backup was made stopped there, as after a crash
           if (p.table === 'meetings' && row.state === 'recording') row.state = 'stopped'
-          if (p.table === 'segments' && lettered && row.track === 'them') row.speaker = null
+          if (p.table === 'segments') row.speaker = lettered && row.track === 'them' ? null : segmentSpeaker(row.speaker)
+          if (p.table === 'transcription_drafts') row.payload = JSON.stringify(readDraftLines(row.payload))
           const r = p.write.run(...p.cols.map((c) => row[c]))
           // the insert trigger puts every line in search; hidden echo lines come out again, as addSegments does
           if (p.table === 'segments') {
@@ -127,7 +130,7 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
     if (tables(from).has('own_emails')) {
       const save = into.prepare('INSERT OR IGNORE INTO own_emails (email) VALUES (?)')
       for (const row of from.prepare('SELECT email FROM own_emails').all()) {
-        const email = ownAddress(row.email)
+        const email = normalizedEmail(row.email)
         if (email) save.run(email)
       }
     }
@@ -138,8 +141,8 @@ export function mergeBackup(into: DatabaseSync, from: DatabaseSync): { added: st
   return { added: add, skipped }
 }
 
-/** the live copy older versions kept for telling voices apart: scratch, not a recording */
-const scratch = (name: string) => name.endsWith('.f32')
+/** the live copy older versions kept for telling voices apart, and a file still being written: scratch, not a recording */
+const scratch = (name: string) => name.endsWith('.f32') || name.endsWith('.part')
 // Cleanup cannot undo a committed export/import or replace the original failure.
 const cleanup = (dir: string) => rm(dir, { recursive: true, force: true }).catch((e) => console.warn('backup cleanup failed', dir, e))
 

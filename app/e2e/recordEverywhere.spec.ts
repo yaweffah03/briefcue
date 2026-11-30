@@ -37,6 +37,29 @@ for (const platform of platforms) {
     } finally { await app.close() }
   })
 
+  test(`@everywhere on ${platform}: transcribe after Stop and then open the summary`, async () => {
+    const { app, page } = await launch(platform)
+    try {
+      await page.evaluate(() => window.yogurt.settings.setTranscriptionTiming('after-call'))
+      const id = await record(page)
+      await expect(page.getByTestId('transcript-empty')).toContainText('after you stop recording')
+      await page.getByTestId('chat-open').click()
+      await expect(page.getByTestId('chat-input')).toHaveAccessibleDescription('Available when the transcript is ready.')
+      await expect(page.getByTestId('chat-send')).toBeDisabled()
+      await expect(page.getByTestId('chat-suggestion')).toHaveCount(0)
+      await page.getByTestId('chat-close').click()
+      await page.evaluate(() => window.yogurt.settings.setTranscriptionTiming('live'))
+      await expect.poll(() => page.evaluate(async () => (await window.yogurt.widget.state())?.elapsedMs ?? 0), { timeout: 15_000 }).toBeGreaterThan(5000)
+      expect(await page.evaluate(id => window.yogurt.transcript.get(id), id)).toHaveLength(0)
+      await page.getByTestId('note-stop').click()
+      await expect.poll(() => page.evaluate(id => window.yogurt.transcript.get(id), id), { timeout: 30_000 }).not.toHaveLength(0)
+      await expect(page.getByTestId('note-summary-tab')).toHaveAttribute('aria-selected', 'true')
+      await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+      await page.getByTestId('chat-open').click()
+      await expect(page.getByTestId('chat-input')).toBeEditable()
+    } finally { await app.close() }
+  })
+
   test(`@everywhere on ${platform}: a meeting finished before the notes model is in says how far its download is, then gets notes`, async () => {
     const { app, page } = await launch(platform, { YOGURT_FAKE_NOTES_MODEL_MS: '16000' })
     try {
@@ -84,3 +107,56 @@ test('a Mac waiting for the notes model says it is still downloading, and how fa
     await expect(page.getByText('Generating notes')).toHaveCount(0)
   } finally { await app.close() }
 })
+
+for (const platform of platforms) for (const theme of ['light', 'dark'] as const) {
+  for (const timing of [
+    { transcriptionTiming: 'manual', summaryTiming: 'after-call' },
+    { transcriptionTiming: 'manual', summaryTiming: 'manual' },
+    { transcriptionTiming: 'live', summaryTiming: 'manual' },
+  ] as const) test(`@everywhere on ${platform}: ${timing.transcriptionTiming} transcription and ${timing.summaryTiming} summary in ${theme}`, async () => {
+    const { app, page } = await launch(platform)
+    try {
+      await page.evaluate(async ({ theme, timing }) => {
+        await window.yogurt.settings.setTheme(theme)
+        await window.yogurt.settings.setTranscriptionTiming(timing.transcriptionTiming)
+        await window.yogurt.settings.setSummaryTiming(timing.summaryTiming)
+      }, { theme, timing })
+      await page.emulateMedia({ colorScheme: null })
+      const id = await record(page)
+      if (timing.transcriptionTiming === 'manual') {
+        await expect(page.getByTestId('transcript-empty')).toContainText('You can transcribe this call when you are ready.')
+        await expect(page.getByTestId('transcription-continue')).toHaveCount(0)
+        await page.screenshot({ path: test.info().outputPath(`timing-transcribe-during-call-${theme}.png`), animations: 'disabled' })
+        await page.getByTestId('chat-open').click()
+        await expect(page.getByTestId('chat-input')).toHaveAccessibleDescription('Available when the transcript is ready.')
+        await page.getByTestId('chat-close').click()
+      } else {
+        await page.getByTestId('note-transcript-toggle').click()
+        await expect(page.getByTestId('transcript-line').first()).toBeVisible({ timeout: 20_000 })
+      }
+      await expect.poll(() => page.evaluate(async () => (await window.yogurt.widget.state())?.elapsedMs ?? 0), { timeout: 15_000 }).toBeGreaterThan(5000)
+      await page.getByTestId('note-stop').click()
+      if (timing.transcriptionTiming === 'manual') {
+        const transcribe = page.getByRole('button', { name: 'Transcribe', exact: true })
+        await expect(transcribe).toBeEnabled()
+        expect(await page.evaluate(id => window.yogurt.transcript.get(id), id)).toHaveLength(0)
+        expect((await page.evaluate(id => window.yogurt.notes.get(id), id)).status).toBe('idle')
+        await page.screenshot({ path: test.info().outputPath(`timing-transcribe-after-stop-${theme}.png`), animations: 'disabled' })
+        await transcribe.click()
+      }
+      await expect.poll(() => page.evaluate(id => window.yogurt.transcript.get(id), id), { timeout: 30_000 }).not.toHaveLength(0)
+      if (timing.summaryTiming === 'manual') {
+        await page.getByTestId('note-summary-tab').click()
+        const generate = page.getByTestId('summary-manual').getByRole('button', { name: 'Generate summary', exact: true })
+        await expect(generate).toBeEnabled()
+        expect((await page.evaluate(id => window.yogurt.notes.get(id), id)).enhanced).toBeNull()
+        await page.screenshot({ path: test.info().outputPath(`timing-summary-ready-${theme}.png`), animations: 'disabled' })
+        await generate.click()
+      }
+      await expect(page.getByTestId('note-summary-tab')).toHaveAttribute('aria-selected', 'true')
+      await expect(page.getByTestId('note-enhanced')).toHaveAttribute('data-status', 'done', { timeout: 30_000 })
+      await expect(page.getByTestId('note-enhanced-editor')).not.toBeEmpty()
+      if (timing.summaryTiming === 'manual') await page.screenshot({ path: test.info().outputPath(`timing-summary-written-${theme}.png`), animations: 'disabled' })
+    } finally { await app.close() }
+  })
+}

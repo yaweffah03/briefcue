@@ -76,6 +76,9 @@ describe('transcriptDoc', () => {
   it('copies as plain turns', () => {
     expect(toPlainText(docToMd(transcriptDoc(segments.slice(0, 3))))).toBe('You (0:00)\nHi all. Starting now.\n\nMaya (0:06)\nHello *there*')
   })
+  it('puts no space between lines in a language written without spaces', () => {
+    expect(toPlainText(docToMd(transcriptDoc([seg('me', 0, 'その長い顎には歯が並び'), seg('me', 3000, '郊外には別の手術があり。'), seg('me', 5000, 'つまり'), seg('me', 6000, 'OK then.'), seg('me', 7000, 'Right.')])))).toBe('You (0:00)\nその長い顎には歯が並び郊外には別の手術があり。つまり OK then. Right.')
+  })
 })
 
 describe('fileNameFor', () => {

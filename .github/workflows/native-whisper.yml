@@ -1,5 +1,5 @@
-# whisper-server for Windows (x64) and Linux (x86_64), built by app/scripts/whisper-build.mjs from the pinned whisper.cpp
-# and patch that native.sh uses on the Mac. Each build is started by the app's own launcher and transcribes short English
+# whisper-server and parakeet-server for Windows (x64) and Linux (x86_64), built by app/scripts/whisper-build.mjs from the
+# pinned whisper.cpp and patch that native.sh uses on the Mac. Each build is started by the app's own launcher and transcribes short English
 # clips (scripts/whisper-smoke.mjs). The realtime factor of each model on the runner's CPU goes in the run summary.
 # Linux builds on ubuntu-22.04, so it runs on glibc 2.35 and later; it is also run on ubuntu-24.04.
 # The models are downloaded here only, pinned by commit and sha256; the app never fetches anything for this at run time.
@@ -13,10 +13,12 @@ on:
       - app/scripts/whisper-smoke.mjs
       - app/native/whisper-server.patch
       - app/native/whisper-vad-threads.patch
+      - app/native/parakeet-server/**
       - app/src/main/asr/server.ts
       - app/src/main/asr/speedCheck.ts
       - app/src/main/asr/transcribe.ts
       - app/scripts/speed-check-smoke.mjs
+      - app/src/main/asr/parakeet.ts
       - app/resources/speed/**
       - packages/picker/src/asr.ts
       - app/src/shared/platform.ts
@@ -29,6 +31,8 @@ env:
   VULKAN_SDK_SHA256_WINDOWS: bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe
   # ggerganov/whisper.cpp on Hugging Face at the commit the catalog uses
   MODELS_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
+  # ggml-org/parakeet-GGUF at the commit the catalog uses
+  PARAKEET_URL: https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079
 
 defaults:
   run:
@@ -76,7 +80,7 @@ jobs:
             echo "$RUNNER_TEMP/vulkansdk/$v/x86_64/bin" >> "$GITHUB_PATH"
           fi
 
-      - name: Build whisper-server
+      - name: Build whisper-server and parakeet-server
         run: node app/scripts/whisper-build.mjs
       - name: List what was built
         run: ls -la app/resources/bin app/resources/vad
@@ -92,12 +96,13 @@ jobs:
             rm deps.txt
             "$dumpbin" -nologo -headers whisper-server.exe | grep -i 'subsystem'
           else
-            for f in whisper-server *.so; do echo "== $f"; readelf -d "$f" | grep -E 'NEEDED|RUNPATH|RPATH'; done | tee deps.txt
-            ! grep NEEDED deps.txt | grep -vE '\[(libc\.so\.6|libm\.so\.6|libstdc\+\+\.so\.6|libgcc_s\.so\.1|libpthread\.so\.0|libdl\.so\.2|ld-linux-x86-64\.so\.2|libvulkan\.so\.1|libwhisper\.so|libggml\.so|libggml-base\.so)\]'
+            for f in whisper-server parakeet-server *.so; do echo "== $f"; readelf -d "$f" | grep -E 'NEEDED|RUNPATH|RPATH'; done | tee deps.txt
+            ! grep NEEDED deps.txt | grep -vE '\[(libc\.so\.6|libm\.so\.6|libstdc\+\+\.so\.6|libgcc_s\.so\.1|libpthread\.so\.0|libdl\.so\.2|ld-linux-x86-64\.so\.2|libvulkan\.so\.1|libwhisper\.so|libparakeet\.so|libggml\.so|libggml-base\.so)\]'
             grep -q 'RUNPATH.*\$ORIGIN' <(readelf -d whisper-server)
+            grep -q 'RUNPATH.*\$ORIGIN' <(readelf -d parakeet-server)
             rm deps.txt
             # the newest glibc any file asks for: 2.35 at most (Ubuntu 22.04)
-            newest=$(for f in whisper-server *.so; do objdump -T "$f"; done | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
+            newest=$(for f in whisper-server parakeet-server *.so; do objdump -T "$f"; done | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1)
             echo "newest glibc symbol: $newest"
             [ "$(printf '%s\nGLIBC_2.35\n' "$newest" | sort -V | tail -1)" = GLIBC_2.35 ]
           fi
@@ -114,7 +119,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ${{ runner.temp }}/models
-          key: whisper-models-tiny.en-small-q5_1-turbo-q5_0-v1
+          key: whisper-models-tiny.en-base-q5_1-small-q5_1-turbo-q5_0-parakeet-v3-q8_0-v1
       - name: Models
         run: |
           mkdir -p "$RUNNER_TEMP/models" && cd "$RUNNER_TEMP/models"
@@ -122,6 +127,8 @@ jobs:
           get ggml-tiny.en.bin 921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f
           get ggml-small-q5_1.bin ae85e4a935d7a567bd102fe55afc16bb595bdb618e11b2fc7591bc08120411bb
           get ggml-large-v3-turbo-q5_0.bin 394221709cd5ad1f40c46e6031ca61bce88931e6e088c188294c6d5a55ffa7e2
+          get ggml-base-q5_1.bin 422f1ae452ade6f30a004d7e5c6a43195e4433bc370bf23fac9cc591f01a8898
+          MODELS_URL=$PARAKEET_URL get ggml-parakeet-tdt-0.6b-v3-q8_0.bin 4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
 
       - name: Summary header
         run: |
@@ -168,11 +175,31 @@ jobs:
           node app/scripts/whisper-smoke.mjs --bin app/resources/bin/whisper-server --model "$RUNNER_TEMP/models/ggml-tiny.en.bin" \
             --vad app/resources/vad/ggml-silero-v6.2.0.bin --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --runs 1 --label tiny.en-lavapipe
 
-      - name: Realtime factor, Whisper small and large-v3-turbo on the CPU
+      # parakeet-server the way the app starts it here: on the processor alone
+      - name: Parakeet transcribes English, survives silence, under a folder named José
+        run: |
+          exe=app/resources/bin/parakeet-server; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+          node app/scripts/whisper-smoke.mjs --engine parakeet --cpu --bin "$exe" --model "$RUNNER_TEMP/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin" \
+            --wav app/native/.whisper-build/samples/jfk.wav,app/e2e/fixtures/meeting-me.wav,app/e2e/fixtures/meeting-them.wav,app/resources/speed/clip.wav \
+            --expect country,ask --silence --runs 3 --label parakeet-v3-q8_0
+          node app/scripts/whisper-smoke.mjs --engine parakeet --cpu --bin "$exe" --model "$RUNNER_TEMP/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin" \
+            --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --silence --runs 1 --unicode-dir --label parakeet-unicode
+
+      # setup's speed check with Parakeet first, as on a new install: timed on the bundled clip by the whisper models' rules
+      - name: Setup speed check times Parakeet
+        run: |
+          exe=app/resources/bin/whisper-server; pk=app/resources/bin/parakeet-server
+          [ "$RUNNER_OS" = Windows ] && exe=$exe.exe && pk=$pk.exe
+          node app/scripts/speed-check-smoke.mjs --bin "$exe" --vad app/resources/vad/ggml-silero-v6.2.0.bin \
+            --parakeet-bin "$pk" --parakeet "$RUNNER_TEMP/models/ggml-parakeet-tdt-0.6b-v3-q8_0.bin" \
+            --model "$RUNNER_TEMP/models/ggml-small-q5_1.bin,$RUNNER_TEMP/models/ggml-base-q5_1.bin" --store "$RUNNER_TEMP/speech-speed-parakeet.json"
+          grep -q '"parakeet"' "$RUNNER_TEMP/speech-speed-parakeet.json"
+
+      - name: Realtime factor, Whisper base, small and large-v3-turbo on the CPU
         run: |
           exe=app/resources/bin/whisper-server; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
-          clips=app/native/.whisper-build/samples/jfk.wav,app/e2e/fixtures/meeting-me.wav,app/e2e/fixtures/meeting-them.wav
-          for m in small-q5_1 large-v3-turbo-q5_0; do
+          clips=app/native/.whisper-build/samples/jfk.wav,app/e2e/fixtures/meeting-me.wav,app/e2e/fixtures/meeting-them.wav,app/resources/speed/clip.wav
+          for m in base-q5_1 small-q5_1 large-v3-turbo-q5_0; do
             node app/scripts/whisper-smoke.mjs --bin "$exe" --model "$RUNNER_TEMP/models/ggml-$m.bin" \
               --vad app/resources/vad/ggml-silero-v6.2.0.bin --wav "$clips" --expect country --runs 1 --label "$m"
           done

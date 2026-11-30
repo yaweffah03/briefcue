@@ -5,6 +5,9 @@
 //
 //   node scripts/whisper-smoke.mjs --bin <whisper-server> --model <ggml .bin> [--vad <silero .bin>]
 //     --wav a.wav,b.wav [--expect word,word] [--runs 3] [--label name] [--silence] [--unicode-dir] [--threads N]
+//     [--engine parakeet] [--cpu]
+// --engine parakeet: the program is parakeet-server and the model a Parakeet one (the same launcher and request; it has
+// no beam, so both columns are the same reading). --cpu: on the processor alone, as the app runs Parakeet on Windows and Linux.
 // --expect: words the first clip must contain. --silence: also send 3 s of silence, which crashed the server with VAD on
 // before native/whisper-server.patch. --unicode-dir: first copy the program's folder, the model and the VAD model under a
 // folder named like a Windows user called José (and a few more scripts), as an installed copy and its models would be.
@@ -27,7 +30,7 @@ const { createWhisperServer } = await import('../src/main/asr/server.ts')
 const { values: a } = parseArgs({
   options: {
     bin: { type: 'string' }, model: { type: 'string' }, vad: { type: 'string' }, wav: { type: 'string' },
-    expect: { type: 'string' }, runs: { type: 'string', default: '3' }, label: { type: 'string' }, silence: { type: 'boolean' }, 'unicode-dir': { type: 'boolean' }, threads: { type: 'string' },
+    expect: { type: 'string' }, runs: { type: 'string', default: '3' }, label: { type: 'string' }, silence: { type: 'boolean' }, 'unicode-dir': { type: 'boolean' }, threads: { type: 'string' }, engine: { type: 'string' }, cpu: { type: 'boolean' },
   },
 })
 if (!a.bin || !a.model || !a.wav) { console.error('--bin, --model and --wav are needed'); process.exit(2) }
@@ -61,7 +64,7 @@ const silenceWav = (ms) => {
   return b
 }
 
-const srv = createWhisperServer({ binary: a.bin, model: a.model, vadModel: a.vad, threads, startTimeoutMs: 300_000 })
+const srv = createWhisperServer({ binary: a.bin, model: a.model, vadModel: a.vad, threads, startTimeoutMs: 300_000, ...(a.engine === 'parakeet' ? { engine: 'parakeet' } : {}), ...(a.cpu ? { cpuOnly: true } : {}) })
 const t0 = performance.now()
 let failed = false
 try {

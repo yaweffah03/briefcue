@@ -77,6 +77,19 @@ describe('backup merge', () => {
     mergeBackup(into.db, from.db)
     expect(into.segments(m.id).map((s) => s.speaker)).toEqual([null])
   })
+  it('restores the words of a legacy segment and draft with an invalid speaker', () => {
+    const from = openStore(':memory:'), into = openStore(':memory:')
+    stores.push(from, into)
+    const m = fill(from, 'Old', 'pricing')
+    const [line] = from.segments(m.id)
+    from.db.prepare('UPDATE segments SET speaker = ? WHERE id = ?').run('Is it ready?', line.id)
+    from.db.prepare('INSERT INTO transcription_drafts (meeting_id, payload) VALUES (?, ?)')
+      .run(m.id, JSON.stringify([{ ...line, speaker: 'Is it ready?' }]))
+    mergeBackup(into.db, from.db)
+    expect(into.db.prepare('SELECT speaker, text FROM segments WHERE hidden = 0').get()).toMatchObject({ speaker: null, text: line.text })
+    const payload = into.db.prepare('SELECT payload FROM transcription_drafts').get()?.payload
+    expect(JSON.parse(String(payload))[0]).toMatchObject({ speaker: null, text: line.text })
+  })
   it('adds meetings that are not here with every row that belongs to them, and skips the ones that are', () => {
     const from = fresh(), into = fresh()
     const shared = fill(from, 'Weekly sync', 'budget')
@@ -161,7 +174,7 @@ describe('backup merge', () => {
 
   it('knows every table that holds a meeting\'s rows, and every table is one of them', () => {
     const s = fresh()
-    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'live_brief_answers', 'live_brief_docs', 'live_briefs', 'notes', 'segments', 'transcription_drafts'])
+    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'live_brief_answers', 'live_brief_docs', 'live_briefs', 'notes', 'recording_speakers', 'segments', 'transcription_drafts'])
     // a new table that is not tied to a meeting would be left out of backups: decide what a backup does with it, then list it here
     const all = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'").all() as Array<{ name: string }>).map((r) => r.name)
     expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'own_emails', 'people'])
@@ -200,8 +213,8 @@ describe('backup manifest', () => {
   })
 })
 
-// real files and zips: a busy Windows runner can take over the default 5 s
-describe('backup file', { timeout: 20_000 }, () => {
+// real files and zips: a full zip of recordings took 23 s on CI's Windows runner
+describe('backup file', { timeout: 60_000 }, () => {
   it('reports an import preparation failure as a failure result, without adding meetings', async () => {
     const s = fresh()
     vi.mocked(mkdtemp).mockRejectedValueOnce(new Error('ENOSPC'))
@@ -407,7 +420,7 @@ it('backs up and restores meetings without audio, retaining text, folders and pe
   const absent = fill(from, 'No audio folder', 'launch'), empty = fill(from, 'Deleted audio', 'design')
   mkdirSync(join(meetingsDir, empty.id), { recursive: true })
   const folder = from.createFolder('Work'); from.addToFolder(folder.id, absent.id)
-  from.updateMeeting(absent.id, { transcriptionPending: true })
+  from.updateMeeting(absent.id, { transcriptionPending: true, transcriptionDeferred: true, transcriptionState: 'manual', summaryManual: true })
   const zip = join(root, 'backup.zip'), restored = join(tmp(), 'meetings')
   await exportBackup({ db: from.db, meetingsDir, out: zip, appVersion: 'test' })
   expect(await importBackup({ db: into.db, meetingsDir: restored, zip })).toEqual({ ok: true, added: 2, skipped: 0 })
@@ -421,7 +434,7 @@ it('backs up and restores meetings without audio, retaining text, folders and pe
     expect(into.notes(m.id)).toEqual(from.notes(m.id))
   }
   expect(into.folders()[0].count).toBe(1)
-  expect(into.meeting(absent.id)?.transcriptionPending).toBe(true)
+  expect(into.meeting(absent.id)).toMatchObject({ transcriptionPending: true, transcriptionDeferred: true, transcriptionState: 'manual', summaryManual: true })
   expect(into.search('launch plan', 10).map(h => h.meetingId)).toContain(absent.id)
 })
 

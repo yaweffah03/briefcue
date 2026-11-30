@@ -1,4 +1,4 @@
-import {useState,useEffect,useRef,type ReactNode,type ReactElement} from 'react'
+import {useState,useEffect,useRef,useCallback,type ReactNode,type ReactElement} from 'react'
 import {afterEach,expect,it,vi} from 'vitest'
 import {CalendarLinkForm} from '../src/renderer/src/components/CalendarLinkForm'
 import {Checkbox} from '../src/renderer/src/components/Checkbox'
@@ -7,14 +7,20 @@ import {capabilities} from '../src/shared/platform'
 import {calendarAddress} from '../src/shared/calendarLink'
 import {LOCALES,setLanguage,t} from '../src/shared/i18n'
 
-vi.mock('react',async original=>({...await original<typeof import('react')>(),useState:vi.fn(),useEffect:vi.fn(),useRef:vi.fn(),useId:()=> 'calendar-address',useCallback:(fn:unknown)=>fn}))
+vi.mock('react',async original=>({...await original<typeof import('react')>(),useState:vi.fn(),useEffect:vi.fn(),useLayoutEffect:vi.fn(),useRef:vi.fn(),useId:()=> 'calendar-address',useCallback:vi.fn()}))
 afterEach(()=>{vi.clearAllMocks();vi.unstubAllGlobals();setLanguage('en')})
 const walk=(node:ReactNode):ReactElement<any>[]=>Array.isArray(node)?node.flatMap(walk):node&&typeof node==='object'&&'props' in node?[node as ReactElement<any>,...walk((node as ReactElement<any>).props.children)]:[]
 function harness(render:()=>ReactNode) {
  const states:unknown[]=[],refs:{current:unknown}[]=[],effects:{deps?:readonly unknown[];cleanup?:()=>void}[]=[]
+ const callbacks:{fn:Function;deps:readonly unknown[]}[]=[]
  const focus=vi.fn();let tree:ReactNode
  const run=()=>{
-  let state=0,ref=0
+  let state=0,ref=0,callback=0
+  vi.mocked(useCallback).mockImplementation((fn,deps)=>{
+   const i=callback++,old=callbacks[i]
+   if(!old||deps.some((v,j)=>!Object.is(v,old.deps[j])))callbacks[i]={fn,deps}
+   return callbacks[i].fn as typeof fn
+  })
   vi.mocked(useState).mockImplementation((initial?:unknown):[unknown,(value:unknown)=>void]=>{const i=state++;if(!(i in states))states[i]=typeof initial==='function'?initial():initial;return[states[i],v=>{states[i]=typeof v==='function'?v(states[i]):v}]})
   vi.mocked(useRef).mockImplementation(initial=>refs[ref++]??={current:initial})
   vi.mocked(useEffect).mockClear();tree=render()
@@ -93,7 +99,11 @@ it.each([false,true])('restores Add focus after collapse and retains the mounted
  expect(h.type(CalendarLinkForm).props.autoFocus).toBe(true)
  h.type(CalendarLinkForm).props.onCancel();h.run()
  expect(h.get('calendar-link-add').props['aria-expanded']).toBe(false);expect(h.focus).toHaveBeenCalledWith({preventScroll:true})
- expect(h.type(CalendarLinkForm)).toBeDefined();expect(h.all().find(e=>e.props.id==='settings-calendar-add')!.props.inert).toBe(true)
+ expect(h.type(CalendarLinkForm)).toBeDefined()
+ const disclosure=h.all().find(e=>e.props.id==='settings-calendar-add')!
+ const collapsed=harness(()=>(disclosure.type as Function)(disclosure.props))
+ expect(collapsed.all()[0].props.inert).toBe(true)
+ expect(collapsed.all()[0].props['aria-hidden']).toBe(true)
  h.get('calendar-link-add').props.onClick();h.run();h.focus.mockClear()
  h.type(CalendarLinkForm).props.onBusyChange(true);h.run();h.type(CalendarLinkForm).props.onConnected();h.run();expect(h.focus).not.toHaveBeenCalled()
  h.type(CalendarLinkForm).props.onBusyChange(false);h.run();expect(h.focus).toHaveBeenCalledWith({preventScroll:true})
@@ -139,4 +149,27 @@ it.each([false,true])('keeps per-calendar controls without a bulk disconnect (li
  expect(setEnabled).toHaveBeenCalledWith('link:sample',false);expect(removeLink).not.toHaveBeenCalled()
  h.get('calendar-link-remove').props.onClick({preventDefault(){}});await Promise.resolve();h.run()
  expect(removeLink).toHaveBeenCalledWith('link:sample');expect(setEnabled).toHaveBeenCalledTimes(1)
+})
+
+it('keeps other calendars enabled while one saves and rolls back only the failed choice', async () => {
+ let reject!: (error: Error) => void
+ const view={status:'granted',calendars:['Work','Community'].map((name,i)=>({id:String(i),name,source:'Calendar',enabled:true})),hideEventsWithoutCallLink:false}
+ const setEnabled=vi.fn((id:string)=>id==='0'?new Promise<boolean>((_,no)=>{reject=no}):Promise.resolve(true))
+ const list=vi.fn(async()=>view)
+ vi.stubGlobal('window',{yogurt:{capabilities:{},calendar:{list,setEnabled}},addEventListener:vi.fn(),removeEventListener:vi.fn()})
+ const h=harness(CalendarSettings);await Promise.resolve();h.run()
+ const choices=()=>h.all().filter(e=>e.type===Checkbox)
+ choices()[0].props.onChange({target:{checked:false}});h.run()
+ expect(choices()[0].props.checked).toBe(false)
+ expect(choices()[0].props.disabled).toBe(true)
+ expect(choices()[1].props.disabled).toBe(false)
+ choices()[0].props.onChange({target:{checked:true}})
+ expect(setEnabled).toHaveBeenCalledTimes(1)
+ choices()[1].props.onChange({target:{checked:false}})
+ await Promise.resolve();h.run()
+ reject(new Error('save failed'));await Promise.resolve();h.run()
+ expect(choices().map(c=>c.props.checked)).toEqual([true,false])
+ expect(choices().map(c=>c.props.disabled)).toEqual([false,false])
+ expect(h.all().some(e=>e.props.role==='alert')).toBe(true)
+ expect(list).toHaveBeenCalledTimes(1)
 })

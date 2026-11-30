@@ -92,6 +92,9 @@ test('a row moving beneath the pointer stays neutral and the keyboard can highli
     await expect.poll(() => trash.evaluate((el, p) => el.contains(document.elementFromPoint(p.x, p.y)), point)).toBe(true)
     await expect(trash).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)')
     await expect(trash).not.toHaveAttribute('data-highlighted', '')
+    // A click leaves focus on the button until the next frame, when the menu takes it. A key sent before that
+    // frame goes to the button, which ignores Home. The entrance is still running, so this is still "immediately".
+    await expect(menu).toBeFocused()
     await page.keyboard.press('Home')
     const first = menu.getByRole('menuitem').first()
     await expect(first).toBeFocused()

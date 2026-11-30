@@ -1,4 +1,5 @@
 import { openFromCorner } from './cornerNavigation'
+import { expectBesideAsk } from './toastPosition'
 import { _electron as electron, expect, test } from '@playwright/test'
 import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -28,10 +29,10 @@ test('first reads have skeletons; a loaded transcript stays mounted across tabs'
     await openFromCorner(page, 'settings-open')
     await expect(page.getByTestId('settings-loading')).toBeVisible()
     await expect(page.getByTestId('settings-heading')).toBeVisible()
-    await expect(page.getByTestId('login-toggle')).toHaveCount(0)
+    await expect(page.getByTestId('settings-theme')).toHaveCount(0)
     await page.screenshot({ path: testInfo.outputPath('settings-loading.png') })
     await expect(page.getByTestId('settings-loading')).toHaveCount(0)
-    await page.getByTestId('nav-home').click()
+    await page.getByTestId('settings-back').click()
     await expect(page.getByTestId('meetings-loading')).toBeVisible()
     await expect(page.getByTestId('new-note')).toBeVisible()
     expect((await page.getByTestId('workspace-heading').boundingBox())!.x).toBe(startX)
@@ -64,13 +65,17 @@ test('first reads have skeletons; a loaded transcript stays mounted across tabs'
   } finally { await app.close() }
 })
 
-test('Undo stays in its window corner across pages and above the modal backdrop', async ({}, testInfo) => {
+test('the same Undo toast clears docked controls across pages and stays reachable in modal Ask', async ({}, testInfo) => {
   const { app, page } = await launch()
   try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.isDestroyed())!.setSize(1280, 900))
     const ids = await app.evaluate(() => [(globalThis as any).__fake__.bigMeeting(4), (globalThis as any).__fake__.bigMeeting(6)])
-    await page.evaluate(id => window.yogurt.nav.go(`/note/${id}`), ids[0])
-    await expect(page.getByTestId('chat-open')).toBeVisible()
+    const thread = await page.evaluate(() => window.yogurt.conversations.ask(null, 'What was discussed?'))
+    const openThread = () => page.evaluate(id => window.yogurt.nav.go(`/chat/${id}`), thread)
+    await openThread()
+    await expect(page.getByTestId('chat-page-turn').first()).toBeVisible()
+    const threadComposer = '.ask-full-thread .ask-composer'
+    const beforeToast = await page.locator(threadComposer).boundingBox()
     // Use the same public UI action so the real Undo toast and timer are exercised.
     await page.getByTestId('nav-home').click()
     await page.evaluate(id => window.yogurt.meetings.rename(id, 'Toast test removal'), ids[1])
@@ -79,55 +84,70 @@ test('Undo stays in its window corner across pages and above the modal backdrop'
     await removal.getByTestId('past-note-more').click()
     await page.getByTestId('past-note-trash').click()
     const toast = page.getByTestId('trash-toast')
-    const expectCorner = () => expect.poll(() => toast.evaluate(el => {
+    const expectPosition = (bar?: string) => expect.poll(() => toast.evaluate((el, selector) => {
       const rect = el.getBoundingClientRect()
-      return [Math.round(innerWidth - rect.right), Math.round(innerHeight - rect.bottom)]
-    })).toEqual([20, 20])
-    await expectCorner()
+      const edge = selector ? document.querySelector(selector)?.getBoundingClientRect().top : innerHeight
+      return edge === undefined ? null : [Math.round(innerWidth - rect.right), Math.round(edge - rect.bottom)]
+    }, bar)).toEqual([20, bar ? 12 : 20])
+    await expectPosition()
+    const original = await toast.elementHandle()
     await page.getByTestId('nav-chat').click()
     await expect.poll(async () => {
       const toast = await page.getByTestId('trash-toast').boundingBox(), composer = await page.getByTestId('chat-page-box').boundingBox()
       return !!toast && !!composer && composer.y + composer.height < toast.y
     }).toBe(true)
-    await expectCorner()
+    await expectPosition()
+    await toast.hover()
+    await openThread()
+    await expect(page.getByTestId('chat-page-turn').first()).toBeVisible()
+    await expectPosition(threadComposer)
+    expect(await page.locator(threadComposer).boundingBox()).toEqual(beforeToast)
     await page.evaluate(() => window.yogurt.nav.go('/settings'))
     await expect(page.locator('.settings-screen')).toBeVisible()
-    await expectCorner()
+    await expectPosition()
+    await page.getByTestId('settings-back').click()
+    await expectPosition(threadComposer)
     await page.getByTestId('sidebar-collapse').click()
-    await expectCorner()
+    await expect(page.getByTestId('sidebar-expand')).toBeVisible()
+    await expectPosition(threadComposer)
     await page.emulateMedia({ reducedMotion: 'reduce' })
     await page.evaluate(() => window.yogurt.nav.go('/trash'))
     await expect(page.getByTestId('trash-page')).toBeVisible()
-    await expectCorner()
+    await expectPosition()
     await page.evaluate(id => window.yogurt.nav.go(`/note/${id}`), ids[0])
     await expect(page.getByTestId('chat-open')).toBeVisible()
-    await expectCorner()
+    await expectPosition('.note-footer')
     await toast.hover()
     await page.screenshot({ path: testInfo.outputPath('toast-closed.png') })
     await page.getByTestId('chat-open').click()
-    await expect.poll(async () => {
-      const a = await toast.boundingBox(), b = await page.getByTestId('chat-panel').boundingBox()
-      return !!a && !!b && b.y + b.height + 8 <= a.y
-    }).toBe(true)
+    await expectBesideAsk(toast)
+    expect(await page.locator('.app-toast-viewport').evaluate(el => el.getAnimations().length)).toBe(0)
+    await page.evaluate(() => document.documentElement.dir = 'rtl')
+    await expectBesideAsk(toast)
+    await page.evaluate(() => document.documentElement.dir = 'ltr')
     await toast.hover()
     await page.getByTestId('chat-panel').evaluate(el => Promise.allSettled([el, ...el.querySelectorAll('.chat-morph-surface,.chat-panel-contents')].flatMap(node => node.getAnimations()).map(a => a.finished)))
     await page.emulateMedia({ colorScheme: 'dark' })
-    await expectCorner()
-    await page.screenshot({ path: testInfo.outputPath('toast-below-chat.png') })
+    await expectBesideAsk(toast)
+    await page.screenshot({ path: testInfo.outputPath('toast-beside-ask.png') })
     await page.getByTestId('chat-close').click()
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find(w => !w.isDestroyed())!.setSize(820, 740))
     await expect(page.getByTestId('chat-open')).toHaveAttribute('aria-expanded', 'false')
-    await expectCorner()
+    await expectPosition('.note-footer')
     await page.getByTestId('chat-open').click()
     await expect(page.getByTestId('chat-panel')).toHaveAttribute('aria-modal', 'true')
-    await expect.poll(async () => {
-      const a = await toast.boundingBox(), b = await page.getByTestId('chat-panel').boundingBox()
-      return !!a && !!b && b.y + b.height + 8 <= a.y
-    }).toBe(true)
+    await expectPosition('.chat-composer')
     await page.getByTestId('chat-panel').evaluate(el => Promise.allSettled([el, ...el.querySelectorAll('.chat-morph-surface,.chat-panel-contents')].flatMap(node => node.getAnimations()).map(a => a.finished)))
     await page.screenshot({ path: testInfo.outputPath('toast-narrow-chat.png') })
-    await expectCorner()
+    expect(await toast.evaluate((el, first) => el === first, original)).toBe(true)
+    const panel = page.getByTestId('chat-panel')
+    const win = await app.browserWindow(page)
+    await win.evaluate(w => w.webContents.setZoomFactor(2))
+    await expect.poll(() => page.evaluate(() => innerHeight)).toBeLessThanOrEqual(420)
+    await expectPosition('.chat-composer')
+    const withToast = await panel.boundingBox()
     await page.getByTestId('trash-undo').click()
-    await expect(toast).toHaveCount(0)
+    await expect(page.locator('.app-toast[data-kind="trash-toast"]')).toHaveCount(0)
+    expect(await panel.boundingBox()).toEqual(withToast)
   } finally { await app.close() }
 })

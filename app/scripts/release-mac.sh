@@ -66,6 +66,19 @@ for h in "$APP" "$APP"/Contents/Resources/bin/*; do
   info=$(codesign -dv "$h" 2>&1)
   echo "$info" | grep -q "runtime" || { echo "$h has no hardened runtime" >&2; exit 1; }
 done
+# both speech programs are in, and the signed parakeet-server starts (hardened runtime, no entitlements)
+for h in whisper-server parakeet-server; do [ -x "$APP/Contents/Resources/bin/$h" ] || { echo "$h is not in the app" >&2; exit 1; }; done
+"$APP/Contents/Resources/bin/parakeet-server" --help >/dev/null 2>&1 || { echo "the packaged parakeet-server doesn't start" >&2; exit 1; }
+# and it reads a clip on this Mac's graphics (Metal), as it will in meetings, when its model is here: the one this Mac's
+# own Yogurt downloaded (only read), or YOGURT_PARAKEET_MODEL
+PK_MODEL="${YOGURT_PARAKEET_MODEL:-$HOME/Library/Application Support/Yogurt/models/asr/ggml-parakeet-tdt-0.6b-v3-q8_0.bin}"
+if [ -f "$PK_MODEL" ]; then
+  node scripts/whisper-smoke.mjs --engine parakeet --bin "$APP/Contents/Resources/bin/parakeet-server" --model "$PK_MODEL" \
+    --wav native/.whisper-build/samples/jfk.wav --expect country,ask --silence --runs 1 --label packaged-parakeet-metal \
+    || { echo "the packaged parakeet-server doesn't transcribe on this Mac's graphics" >&2; exit 1; }
+else
+  echo "no Parakeet model on this Mac ($PK_MODEL): the packaged parakeet-server was started, not asked to transcribe"
+fi
 codesign -d --entitlements - "$APP/Contents/Resources/bin/yogurt-audio" 2>/dev/null | grep -q device.audio-input || { echo "yogurt-audio can't use the microphone" >&2; exit 1; }
 if [ "${YOGURT_FUSES:-1}" != 0 ]; then
   pnpm exec electron-fuses read --app "$APP" | grep -q "RunAsNode is Disabled" || { echo "Electron's fuses aren't set" >&2; exit 1; }

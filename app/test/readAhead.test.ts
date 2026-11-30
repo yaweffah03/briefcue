@@ -110,12 +110,12 @@ describe('hookReadAhead', () => {
   const stores: Store[] = []
   afterEach(() => { stores.splice(0).forEach((s) => s.close()); dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true })) })
 
-  function setup(o: { live?: boolean; smallMac?: boolean; backlog?: () => number; contextSize?: number; gate?: Promise<void>; language?: string | null; attendees?: Array<{ name: string; email: string | null }> } = {}) {
+  function setup(o: { summaryManual?: boolean; live?: boolean; smallMac?: boolean; backlog?: () => number; contextSize?: number; gate?: Promise<void>; language?: string | null; attendees?: Array<{ name: string; email: string | null }> } = {}) {
     const d = mkdtempSync(join(tmpdir(), 'yogurt-ahead-'))
     dirs.push(d)
     const store = openStore(join(d, 'yogurt.db'))
     stores.push(store)
-    const m = store.createMeeting({ title: 'Sync', startedAt: 0, endedAt: null, eventId: null, app: null, attendees: o.attendees ?? [{ name: 'Ann Lee', email: null }, { name: 'Bo Park', email: null }, { name: 'Cy Ross', email: null }], state: 'recording', language: o.language ?? null })
+    const m = store.createMeeting({ summaryManual: o.summaryManual, title: 'Sync', startedAt: 0, endedAt: null, eventId: null, app: null, attendees: o.attendees ?? [{ name: 'Ann Lee', email: null }, { name: 'Bo Park', email: null }, { name: 'Cy Ross', email: null }], state: 'recording', language: o.language ?? null })
     let now = 0
     const read: string[] = []
     const chats: string[] = []
@@ -151,6 +151,13 @@ describe('hookReadAhead', () => {
     const stop = async () => { store.updateMeeting(m.id, { state: 'stopped', endedAt: now }); stops.forEach((f) => f({ ...m, endedAt: now })); await new Promise((r) => setTimeout(r, 5)) }
     return { m, store, read, chats, order, at, stop, ahead, starts }
   }
+
+  it('does no summary read-ahead or final prefill in manual mode', async () => {
+    const s = setup({ summaryManual: true })
+    await s.at(12, talk(12));await s.stop()
+    expect(s.read).toEqual([]);expect(s.chats).toEqual([])
+    expect(s.ahead.parts(s.m.id)).toEqual([])
+  })
 
   it('reads the settled transcript in about every 3 minutes, then everything at the end', async () => {
     const s = setup()

@@ -1,5 +1,6 @@
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openStore } from '../src/main/store'
@@ -54,7 +55,10 @@ describe('companion pairing', () => {
   })
 
   it('is off until pairing starts: no port, no advert, and a desktop id plus a sealed key on disk', async () => {
+    using listen = vi.spyOn(Server.prototype, 'listen')
     const { c, adverts, dir } = await make()
+    c.status() // opening Settings reads status
+    expect(listen).not.toHaveBeenCalled()
     expect(c.port()).toBeNull()
     expect(adverts.filter(Boolean)).toEqual([])
     const saved = JSON.parse(readFileSync(join(dir, 'companion.json'), 'utf8'))
@@ -67,10 +71,14 @@ describe('companion pairing', () => {
     const { c, store, adverts } = await make()
     const { code } = await c.startPairing()
     expect(code).toMatch(/^\d{6}$/)
-    expect(adverts.at(-1)).toMatchObject({ txt: { v: '1', id: c.desktopId, name: 'Test Mac', pairing: '1' } })
+    // the advert names no one: the computer's name goes only inside the sealed pairing box and the hello
+    expect(adverts.at(-1)?.txt).toEqual({ v: '1', id: c.desktopId, pairing: '1' })
     const phone = generateKeyPair()
     const r = await pairAsPhone(c.port()!, code, phone)
     expect(r.result).toEqual({ type: 'pairOk' })
+    expect(r.start).not.toHaveProperty('desktopName')
+    expect(JSON.stringify(r.start)).not.toContain('Test Mac')
+    expect(r.desktop!.name).toBe('Test Mac')
     expect(Buffer.from(r.desktop!.key)).toEqual(Buffer.from(c.publicKey))
     expect(r.desktop!.id).toBe(c.desktopId)
     expect(devices(store)).toEqual([expect.objectContaining({ name: 'Test iPhone', public_key: Buffer.from(phone.publicKey).toString('base64') })])

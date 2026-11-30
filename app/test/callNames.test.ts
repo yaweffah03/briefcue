@@ -230,6 +230,21 @@ describe('hookCallNames', () => {
     expect(s.hook.nameFor('other', 1500, 4000)).toBeNull()
   })
 
+  it('keeps the call’s timing and speakers for the saved transcript after the live reader closes', async () => {
+    const s = setup()
+    s.store.updateMeeting(s.m.id, { transcriptionDeferred: true })
+    s.start()
+    s.audio(0, 1_005_100)
+    for (let t = 1_006_000; t < 1_014_000; t += 500) s.emit(zoomLine(t, ['Alex Morgan', 'Dana Smith', 'Ann Lee'], t < 1_010_000 ? 'Dana Smith' : 'Ann Lee'))
+    s.stop(); s.transcribed(); await s.hook.finished(s.m.id)
+    const insert = s.store.db.prepare('INSERT INTO recording_speakers (meeting_id,samples) VALUES (?,?)')
+    insert.run(s.m.id, '[{"ms":1500,"participants":[5]}]')
+    insert.run(s.m.id, 'broken')
+    const name = s.hook.savedNames(s.m.id)
+    expect(name?.(1500, 4000)).toBe('Dana Smith')
+    expect(name?.(6000, 8000)).toBe('Ann Lee')
+  })
+
   // #98: two Zoom meetings, two Zoom processes. The helper reads the processes it is given, else the frontmost one,
   // which here is the other meeting.
   const twoMeetings: Record<number, string[]> = { 501: ['Alex Morgan', 'Dana Smith'], 502: ['Alex Morgan', 'Priya Nair', 'Omar Haddad'] }
@@ -316,6 +331,19 @@ describe('hookCallNames', () => {
     expect(s.logs.filter((l) => l === 'call names: teams talking 0 of 0')).toHaveLength(2)
   })
 
+  it('a Teams meeting of two showing my tile ("(You)" inside) and the other one names their lines, with my own name not set (#83)', async () => {
+    const s = setup({ app: 'Teams', myNames: [] })
+    s.start()
+    s.audio(0, 1_000_100)
+    s.store.addSegments([{ meetingId: s.m.id, track: 'them', startMs: 1000, endMs: 3000, text: 'Hi.', speaker: null }])
+    const tile = (name: string, label: string): AxNode => ({ r: 'menu item', t: `${name}, video is on, Weekly, Context menu is available`, k: [{ r: 'label', t: label }] })
+    const tree: AxNode = { r: 'frame', k: [{ r: 'push button', i: 'hangup-button', t: 'Leave' }, tile('Alex Morgan', '(You)'), tile('Dana Smith', 'DS')] }
+    for (let t = 1_000_000; t < 1_005_000; t += 500) s.emit({ t, app: 'ms-teams.exe', windows: [{ title: 'Weekly | Microsoft Teams', tree }] })
+    s.stop(); s.transcribed()
+    await s.hook.finished(s.m.id)
+    expect(s.store.segments(s.m.id).map((x) => x.speaker)).toEqual(['Dana Smith'])
+  })
+
   it('reads Webex roster names during a call', () => {
     const s = setup({ app: 'Webex' })
     s.start()
@@ -382,6 +410,42 @@ describe('hookCallNames', () => {
     expect(s.logs.some((l) => l.startsWith('call names: no call window in com.microsoft.teams2 (the Mac shows 3 of its windows), its windows in short:'))).toBe(true)
   })
 
+  it("pictures the window again once the call shows people, since Teams opens the mic on its join screen (#138)", () => {
+    const s = setup({ app: 'Teams' })
+    s.start()
+    const join = { r: 'AXWindow', k: [{ r: 'AXButton', i: 'hangup-button', d: 'Leave' }, { r: 'AXHeading', t: 'Meeting join' }] }
+    const call = { r: 'AXWindow', k: [{ r: 'AXButton', i: 'hangup-button', d: 'Leave' },
+      { r: 'AXMenuItem', d: 'Dana Smith, Has control of production tools, Context menu is available', k: [{ r: 'AXStaticText', v: 'Dana Smith' }, { r: 'AXGroup', c: ['vdi-frame-occlusion'] }] }] }
+    s.emit({ t: 1_000_000, app: 'com.microsoft.teams2', windows: [{ title: 'Meeting join | Microsoft Teams', tree: join }] })
+    s.emit({ t: 1_000_500, app: 'com.microsoft.teams2', windows: [{ title: 'Meeting join | Microsoft Teams', tree: join }] })
+    s.emit({ t: 1_001_000, app: 'com.microsoft.teams2', windows: [{ title: 'Weekly | Microsoft Teams', tree: call }] })
+    s.emit({ t: 1_001_500, app: 'com.microsoft.teams2', windows: [{ title: 'Weekly | Microsoft Teams', tree: call }] })
+    const pictures = s.logs.filter((l) => l.startsWith('call names: reading com.microsoft.teams2 (teams), its window in short'))
+    expect(pictures).toHaveLength(2)
+    expect(pictures[1]).toContain('AXMenuItem')
+    expect(s.logs.join('\n')).not.toContain('Dana Smith')
+  })
+
+  it('pictures a Meet window again the first time someone is marked talking, deep enough to show the tiles: the lobby shows people too (#112)', () => {
+    const s = setup({ app: 'Chrome' })
+    s.start()
+    const tile = (name: string, talking: boolean): AxNode => {
+      let n: AxNode = { r: 'AXStaticText', v: name }
+      for (let i = 0; i < 6; i++) n = { r: 'AXGroup', k: [n] }
+      return { r: 'AXGroup', c: talking ? ['v5h6Xc'] : [], k: [n] }
+    }
+    const page = (tiles: AxNode[]): WatchLine['windows'] => [{ title: 'Meet - abc-defg-hij', tree: { r: 'AXWindow', k: [{ r: 'AXWebArea', k: [{ r: 'AXGroup', k: [
+      ...Array.from({ length: 70 }, (_, i): AxNode => ({ r: 'AXButton', d: `Button ${i}` })), ...tiles] }] }] } }]
+    s.emit({ t: 1_000_000, app: 'com.google.Chrome', windows: page([tile('Dana Smith', false), tile('Ann Lee', false)]) })
+    s.emit({ t: 1_000_500, app: 'com.google.Chrome', windows: page([tile('Dana Smith', true), tile('Ann Lee', false)]) })
+    s.emit({ t: 1_001_000, app: 'com.google.Chrome', windows: page([tile('Dana Smith', false), tile('Ann Lee', true)]) })
+    const pictures = s.logs.filter((l) => l.startsWith('call names: reading com.google.Chrome (meet), its window in short'))
+    expect(pictures).toHaveLength(2)
+    expect(pictures[1]).toContain('.v5h6Xc')
+    expect(pictures[1]).toContain('AXStaticText "‹10›"')
+    expect(s.logs.join('\n')).not.toContain('Dana Smith')
+  })
+
   it('a meeting in an app it can\'t read starts no watch', async () => {
     const s = setup({ app: 'FaceTime' })
     s.start()
@@ -440,6 +504,47 @@ describe('callWindow: the call window seen, then gone', () => {
     for (let t = 1_000_500; t <= 1_008_500; t += 500) { s.at(t); s.emit({ t, app: 'com.microsoft.teams2', error: 'no-call-window' }) }
     expect(s.hook.callWindow(s.m.id)?.goneMs).toBe(8_000)
     expect(s.logs).toContain('call names: the teams call window went away')
+  })
+  // #138 11-25: Teams' poor-network suggestion covered the page for 10 s; Chromium then shows only the popup, so no Leave
+  // button is found. The window kept its call title and Teams kept the mic: that is the call hidden, not ended.
+  const popup = 'no-call-window (search unavailable (-25213); walk saw the whole window, no page in it | search unavailable (-25213); page shows only a popup; page search saw buttons, none a call control; walk saw the whole window)'
+  const teamsCall = (t: number): WatchLine => ({ t, app: 'com.microsoft.teams2', windows: [{ title: 'Weekly review | Microsoft Teams', tree: { r: 'frame', k: [{ r: 'section', t: 'Dana Smith, speaking' }, { r: 'tree', t: 'Participants', k: [{ r: 'tree item', t: 'Dana Smith, unmuted' }, { r: 'tree item', t: 'Alex Morgan (You)' }] }] } }] })
+  it('a Teams popup covering the call while Teams holds the mic is the window hidden, not gone', () => {
+    const s = setup({ app: 'Teams' })
+    s.start(); s.setMic('Teams', [701])
+    s.at(1_000_000); s.emit(teamsCall(1_000_000))
+    for (let t = 1_000_500; t <= 1_030_000; t += 500) { s.at(t); s.emit({ t, app: 'com.microsoft.teams2', error: popup }) }
+    expect(s.hook.callWindow(s.m.id)).toEqual({ goneMs: 0 })
+    expect(s.logs).not.toContain('call names: the teams call window went away')
+    expect(s.logs.filter((l) => l.includes('popup covers'))).toHaveLength(1)
+  })
+  it('a popup-only page with Teams off the mic still counts as gone (the call is over)', () => {
+    const s = setup({ app: 'Teams' })
+    s.start()
+    s.at(1_000_000); s.emit(teamsCall(1_000_000))
+    for (let t = 1_000_500; t <= 1_008_500; t += 500) { s.at(t); s.emit({ t, app: 'com.microsoft.teams2', error: popup }) }
+    expect(s.hook.callWindow(s.m.id)?.goneMs).toBe(8_000)
+  })
+  it('after a stop, lookForCall says once when the call window with people is back, then stops reading', () => {
+    const s = setup({ app: 'Teams' })
+    s.start(); s.at(1_000_000); s.emit(teamsCall(1_000_000)); s.stop()
+    const back = vi.fn()
+    s.hook.lookForCall('Teams', back)
+    expect(s.watched.at(-1)).toEqual(watchIds('Teams'))
+    const stopped = s.stopped()
+    s.at(1_001_000); s.emit({ t: 1_001_000, app: 'com.microsoft.teams2', error: popup })
+    expect(back).not.toHaveBeenCalled()
+    s.at(1_001_500); s.emit(teamsCall(1_001_500)); s.emit(teamsCall(1_002_000))
+    expect(back).toHaveBeenCalledTimes(1)
+    expect(s.stopped()).toBe(stopped + 1)
+  })
+  it('lookForCall gives up after a while', () => {
+    const s = setup({ app: 'Teams' })
+    s.start(); s.stop()
+    const back = vi.fn()
+    s.hook.lookForCall('Teams', back)
+    s.at(1_000_000 + 3 * 60_000); s.emit(teamsCall(1_000_000 + 3 * 60_000))
+    expect(back).not.toHaveBeenCalled()
   })
   it('Zoom quitting is the window gone too', () => {
     const s = setup()

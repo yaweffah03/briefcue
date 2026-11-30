@@ -27,7 +27,7 @@ files:
   - "!**/node_modules/pdfjs-dist/legacy/build/{pdf.min,pdf.worker.min,pdf.sandbox*,pdf.renderer*}.mjs"
 extraResources:
   # the helpers (scripts/native.mjs): on a Mac native.sh's calendar, call detection and names in calls, recording,
-  # speech to text; on Windows and Linux the Rust recorder, system helper and AI apps relay, and whisper-server
+  # speech to text; on Windows and Linux the Rust recorder, system helper and AI apps relay, and whisper-server and parakeet-server
   - from: resources/bin
     to: bin
   # Silero VAD for whisper-server (native.sh or whisper-build.mjs fetch it, checked against its sha256)
@@ -35,10 +35,13 @@ extraResources:
     to: vad
   # the Mac's menu bar icon (tray.ts reads it from Resources; @2x is picked up next to it)
   - { from: resources, to: ., filter: ["tray.png", "tray@2x.png", "tray-titled.png", "tray-titled@2x.png"] }
-  # licenses of things bundled or downloaded: fonts, whisper.cpp, Silero VAD, libopus, the native recorders' crates,
+  # licenses of things bundled or downloaded: fonts, whisper.cpp, Silero VAD, Parakeet (CC BY 4.0, with its credit), libopus, the native recorders' crates,
   # whisper-server's headers, animate-ui, the CUDA runtime and the echo canceller (webrtcaec3.js)
   - from: resources/licenses
     to: licenses
+  # the speed check's clip (src/main/asr/speedCheck.ts): Windows and Linux time their speech models on it, and every
+  # system tries Parakeet on it before using it
+  - { from: resources/speed, to: speed }
   # the Mac's About window shows Resources/Credits.html under the version, with its link
   - from: resources/about/Credits.html
     to: Credits.html
@@ -120,8 +123,6 @@ win:
   # added to the extra resources above (unlike files, these merge): the word list for lowercase respelling (scripts/native.mjs; a Mac has its own)
   extraResources:
     - { from: resources/dict, to: dict }
-    # the speed check's clip (src/main/asr/speedCheck.ts): a Mac never times its speech model
-    - { from: resources/speed, to: speed }
     # the tray's colour icons (tray.ts; @2x next to them), a Mac uses its template tray.png
     - { from: resources, to: ., filter: ["tray-color*.png", "tray-recording*.png"] }
   artifactName: Yogurt-windows-${arch}.${ext}
@@ -161,8 +162,6 @@ linux:
   # added to the extra resources above (unlike files, these merge): the word list for lowercase respelling (scripts/native.mjs; a Mac has its own)
   extraResources:
     - { from: resources/dict, to: dict }
-    # the speed check's clip (src/main/asr/speedCheck.ts): a Mac never times its speech model
-    - { from: resources/speed, to: speed }
     # the tray's colour icons (tray.ts; @2x next to them), a Mac uses its template tray.png
     - { from: resources, to: ., filter: ["tray-color*.png", "tray-recording*.png"] }
   artifactName: Yogurt-linux-${arch}.${ext}

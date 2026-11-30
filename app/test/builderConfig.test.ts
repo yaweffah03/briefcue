@@ -37,10 +37,9 @@ it("only Windows and Linux carry the colour tray icons (the Mac's package keeps 
   }
 })
 
-it("only Windows and Linux carry the speed check's clip: a Mac never times its speech model", () => {
-  const block = (name: string) => config.match(new RegExp(`^${name}:\\n((?:  .*\\n|\\n)*)`, 'm'))?.[1] ?? ''
-  for (const os of ['win', 'linux']) expect(block(os)).toContain('{ from: resources/speed, to: speed }')
-  expect(config.split(/^win:$/m)[0]).not.toContain('resources/speed')
+it("every system carries the speed check's clip: Windows and Linux time their speech models on it, and a Mac tries Parakeet on it before using it", () => {
+  // in the list every system's package gets (a system's own extra resources are added to it)
+  expect(config.split(/^electronFuses:$/m)[0]).toContain('{ from: resources/speed, to: speed }')
 })
 
 it('the Linux build starts through the launcher that picks X11 on Wayland (#8)', () => {

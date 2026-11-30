@@ -242,7 +242,8 @@ it('limits matching targets to 40 of each kind before renderer caps', () => {
     expect(targets.filter(c => c.kind === 'folder')).toHaveLength(40)
   }
   expect(library.targets('no match')).toEqual([])
-})
+  // 90 saved rows: a busy Windows runner took over its 30 s here
+}, 120_000)
 
 
 it('snapshots the merged scope and names per turn, retaining all-meetings and legacy distinctions through backup', () => {

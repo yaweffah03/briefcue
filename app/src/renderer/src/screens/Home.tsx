@@ -1,14 +1,17 @@
+import { GranolaPrompt } from '../components/GranolaImport'
 import { InlineError, ReadError } from '../components/InlineError'
 import { transcriptionLabel } from '../../../shared/transcription'
 import { LoadingContent } from '../components/LoadingContent'
 import { StartRecording } from '../components/StartRecording'
-import { Mic, SidebarToggle, Check, Circle, FileText, Users } from '../components/Icons'
+import { Mic, Search, SidebarToggle, Check, Circle, FileText, Users } from '../components/Icons'
 import { createPortal } from 'react-dom'
 import { readAgendaOpen, saveAgendaOpen } from '../agenda'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react'
 import type { MeetingCard } from '../../../shared/types'
 import { useScrollMemory } from '../useScrollMemory'
 import { loadUpTo } from '../paging'
+import { burst } from '../burst'
+import { useMeetingDateJump } from '../meetingDateJump'
 import { t } from '../../../shared/i18n'
 import { dayLabel, timeOf, useDay } from '../dates'
 import { useLanguage } from '../i18n'
@@ -27,7 +30,7 @@ const PAGE = 40
 const loadedCounts = new Map<string, number>()
 
 /** The workspace, backed by the existing meeting and calendar bridge. */
-export function Home({ open, openFolder, agendaJump }: { open: (id: string) => void; openFolder?: (id: string) => void; agendaJump?: { at: number } }) {
+export function Home({ open, openSearch, openFolder, agendaJump, searching }: { open: (id: string) => void; openSearch: () => void; openFolder?: (id: string) => void; agendaJump?: { at: number }; searching?: boolean }) {
   const past = usePastNotes()
   const day = useDay()
   const recording = past.cards?.find((c) => c.state === 'recording')
@@ -42,6 +45,8 @@ export function Home({ open, openFolder, agendaJump }: { open: (id: string) => v
   const [emptyActions, setEmptyActions] = useState<HTMLDivElement | null>(null)
   const calendar = window.yogurt.capabilities.calendar
   const [agendaOpen, setAgendaOpen] = useState(readAgendaOpen)
+  const [listReady, setListReady] = useState(false)
+  useMeetingDateJump(agendaJump, past, listReady && !searching)
   const [agendaMotion, setAgendaMotion] = useState(false)
   const [toolbar, setToolbar] = useState<HTMLElement | null>(null)
   const toggle = useRef<HTMLButtonElement>(null)
@@ -69,11 +74,25 @@ export function Home({ open, openFolder, agendaJump }: { open: (id: string) => v
       title={`${label} (${keys('⌃⌘A')})`} data-agenda-motion={agendaMotion} onClick={e => toggleAgenda(e.detail > 0)}>
       <SidebarToggle className="flex-none -scale-x-100 rtl:scale-x-100" size={16} aria-hidden="true" />
     </button>, toolbar)}
-    <StartRecording testId="new-note" compact={calendar && !agendaOpen} emptyActions={emptyActions} onGone={() => setCalendarRevision(revision => revision + 1)} />
+    <StartRecording testId="new-note" emptyActions={emptyActions} onGone={() => setCalendarRevision(revision => revision + 1)} />
     <div className="native-library" ref={past.setRoot} tabIndex={-1}>
-      <h1>{t('Your meetings')}</h1>
+      <div className="library-page-heading justify-between">
+        <h1>{t('Your meetings')}</h1>
+        <button className="ghost-btn home-search" onClick={openSearch} aria-haspopup="dialog" title={`${t('Search meetings')} (${keys('⌘K')})`}>
+          <Search size={16} aria-hidden="true" />{t('Search meetings')}
+        </button>
+      </div>
+      {past.cards && !recording && <GranolaPrompt />}
       {past.failed && !!past.cards?.length && <InlineError testId="meetings-read-error" retry={past.retry} />}
-      <LoadingContent pending={!past.cards && !past.failed} testId="meetings-loading" skeleton={<MeetingListLoading />} className="library-load">{!past.cards?.length ? <LibraryEmpty testId="past-empty" icon={<FileText size={28} aria-hidden="true" />} title={t('Your notes will show up here')} description={t('Your summary appears after you stop recording.')} retry={past.failed ? past.retry : undefined}><div ref={setEmptyActions} /></LibraryEmpty> : <PastNotes cards={past.cards ?? []} day={day} more={past.more} sentinel={past.setSentinel} onOpen={open} openFolder={openFolder} />}</LoadingContent>
+      <LoadingContent pending={!past.cards && !past.failed} onReady={() => setListReady(true)}
+        testId="meetings-loading" skeleton={<MeetingListLoading />} className="library-load">
+        {past.cards?.length ? <PastNotes cards={past.cards} day={day} more={past.more} sentinel={past.setSentinel}
+          onOpen={open} openFolder={openFolder} /> :
+          <LibraryEmpty testId="past-empty" icon={<FileText size={28} aria-hidden="true" />} title={t('Your notes will show up here')}
+            description={t('Your summary appears after you stop recording.')} retry={past.failed ? past.retry : undefined}>
+            <div ref={setEmptyActions} />
+          </LibraryEmpty>}
+      </LoadingContent>
     </div>
     {calendar && <div ref={panel} id="home-agenda" className="home-agenda-panel" inert={!agendaOpen}>
       {(agendaOpen || agendaMotion) && <Agenda revision={calendarRevision} recording={recording} onStart={start} onOpen={open} jumpTo={agendaJump} />}
@@ -116,22 +135,23 @@ export function usePastNotes(folder?: string) {
 
   const reload = useCallback(() => {
     const mine = ++seq.current
+    loading.current = true
     // however far down the person scrolled, in steps (one call to main is capped)
     void readMeetingRows(() => loadUpTo((o) => window.yogurt.meetings.cards({ ...o, ...(folder ? { folder } : {}) }), shown.current, PAGE)).then(({ cards: list, more }) => {
       if (mine !== seq.current) return
+      loading.current = false
       setFailed(undefined)
       animateRows(list)
       shown.current = list.length; loadedCounts.set(memoryKey, list.length); setCards(list); setMore(more)
-    }).catch(() => { if (mine === seq.current) setFailed('list') })
+    }).catch(() => { if (mine === seq.current) { loading.current = false; setFailed('list') } })
   }, [folder, animateRows])
   useEffect(() => {
     reload()
-    let timer: ReturnType<typeof setTimeout> | undefined
-    // notes being written change meetings often: one reload for a burst
-    const later = () => { clearTimeout(timer); timer = setTimeout(reload, 150) }
-    const off = window.yogurt.meetings.onChange(later)
-    const offFolders = window.yogurt.folders.onChange(later)
-    return () => { off(); offFolders(); clearTimeout(timer); seq.current++ }
+    // notes being written change meetings often: one reload for a burst, and the list still follows a long one
+    const changes = burst(reload, 150, 600)
+    const off = window.yogurt.meetings.onChange(changes.changed)
+    const offFolders = window.yogurt.folders.onChange(changes.changed)
+    return () => { off(); offFolders(); changes.stop(); seq.current++ }
   }, [reload, folder])
 
   const next = useCallback(() => {
@@ -141,6 +161,7 @@ export function usePastNotes(folder?: string) {
     const mine = seq.current
     void window.yogurt.meetings.cards({ limit: PAGE, before: { at: last.startedAt, id: last.id }, ...(folder ? { folder } : {}) }).then((page) => {
       if (mine !== seq.current) return
+      loading.current = false
       setFailed(undefined)
       setCards((cur) => {
         const have = new Set(cur?.map((c) => c.id))
@@ -149,7 +170,7 @@ export function usePastNotes(folder?: string) {
         return all
       })
       setMore(page.length === PAGE)
-    }).catch(() => { if (mine === seq.current) setFailed('page') }).finally(() => { loading.current = false })
+    }).catch(() => { if (mine === seq.current) { loading.current = false; setFailed('page') } })
   }, [cards, folder])
 
   useEffect(() => {
@@ -159,7 +180,7 @@ export function usePastNotes(folder?: string) {
     return () => io.disconnect()
   }, [sentinel, root, more, next])
 
-  return { cards, more, failed, retry: failed === 'page' ? next : reload, setRoot: attachRoot, setSentinel }
+  return { cards, root, more, next, failed, retry: failed === 'page' ? next : reload, setRoot: attachRoot, setSentinel }
 }
 
 /** Delete on a row moves the meeting to the Trash at once (Undo in the note at the bottom) */

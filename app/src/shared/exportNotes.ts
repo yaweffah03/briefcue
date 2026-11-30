@@ -8,7 +8,7 @@ import { language, t } from './i18n'
 import { projectWebsite } from './project'
 import { appName, briefcueBuild } from './brand'
 import { docToMd, escapeText, mdToDoc, type PMNode } from './markdown'
-import { clock, turns } from './transcript'
+import { clock, joinSaid, turns } from './transcript'
 import type { Meeting, NoteStatus, Segment } from './types'
 
 const kids = (n: PMNode) => n.content ?? []
@@ -131,15 +131,15 @@ export function transcriptDoc(lines: Segment[], o: { gap?: boolean } = {}): PMNo
     content.push(para(text(whoSaid(turn[0]), true), text(` (${clock(turn[0].startMs)})`)))
     // in the file a blank line keeps viewers from running the name into the words
     if (o.gap) content.push(para())
-    content.push(para(text(turn.map((l) => l.text.trim()).join(' '))))
+    content.push(para(text(joinSaid(turn.map((l) => l.text)))))
   }
   return { type: 'doc', content: content.length ? content : [para()] }
 }
 
 // ---------- file ----------
 
-/** The Markdown file: title, date and a link to Yogurt, people, the notes, then the transcript with names */
-export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segment[], includeCredit = true): string {
+/** The Markdown file: title, date and a link to Yogurt, people, the notes (and the person's own under them when given), then the transcript with names */
+export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segment[], includeCredit = true, myNotes = ''): string {
   const when = new Date(meeting.startedAt).toLocaleString(language(), { dateStyle: 'long', timeStyle: 'short' })
   const title = meeting.title.replace(/\s+/g, ' ').trim()
   // a small credit on the date line: whoever the file is shared with can find the app
@@ -151,6 +151,7 @@ export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segmen
   const body = notes.replace(/<\/?mine>/g, '').trim()
   const out = [head.join('\n')]
   if (body) out.push(body)
+  if (myNotes.trim()) out.push(`## ${t('My notes')}\n\n${myNotes.trim()}`)
   if (segments.length) out.push(`## ${t('Transcript')}\n\n${docToMd(transcriptDoc(segments, { gap: true }))}`)
   return out.join('\n\n') + '\n'
 }

@@ -13,7 +13,7 @@ class Proc extends EventEmitter {
 }
 const procs: Proc[] = []
 vi.mock('electron', () => ({ utilityProcess: { fork: (_p: string, _a: string[], o: { env?: Record<string, string> }) => { const p = new Proc(o.env); procs.push(p); return p } } }))
-const { UtilityEngine, GraphicsGaveUpError } = await import('../src/main/engine')
+const { UtilityEngine, GraphicsGaveUpError, engineShim } = await import('../src/main/engine')
 
 const limits = { probeMs: 1000, loadMs: 1000, firstTokenMs: 1000, cpuLoadMs: 5000, cpuFirstTokenMs: 5000 }
 const chat = { messages: [{ role: 'user' as const, content: 'hi' }] }
@@ -155,5 +155,52 @@ describe('the notes engine off a Mac: a graphics card that is lost, and a proces
     expect(await second).not.toBeInstanceOf(GraphicsGaveUpError)
     void e.load('m.gguf', 32768, 8192).catch(() => {})
     expect(procs[2].env?.YOGURT_ENGINE_GPU).toBeUndefined()
+  })
+})
+
+describe('Linux: big allocations kept away from Electron\'s allocator (#32)', () => {
+  it('the shim is used on Linux only, and only when it was shipped', () => {
+    const has = () => true, none = () => false
+    expect(engineShim('linux', ['/r/bin/libyogurt-bigalloc.so'], has)).toBe('/r/bin/libyogurt-bigalloc.so')
+    expect(engineShim('linux', ['/r/bin/libyogurt-bigalloc.so'], none)).toBeUndefined()
+    expect(engineShim('darwin', ['/r/bin/libyogurt-bigalloc.so'], has)).toBeUndefined()
+    expect(engineShim('win32', ['/r/bin/libyogurt-bigalloc.so'], has)).toBeUndefined()
+    // LD_PRELOAD splits on spaces and colons: such a path would never load, so the next one (or none) is used
+    expect(engineShim('linux', ['/My Apps/bin/libyogurt-bigalloc.so', '/a:b/libyogurt-bigalloc.so', '/r/bin/libyogurt-bigalloc.so'], has)).toBe('/r/bin/libyogurt-bigalloc.so')
+  })
+
+  it('with the shim, every engine process gets it in LD_PRELOAD, on the card or not, next to one already set', async () => {
+    const before = process.env.LD_PRELOAD
+    process.env.LD_PRELOAD = '/home/me/other.so'
+    try {
+      const e = new UtilityEngine('engine.js', { gpuFallback: true, preload: '/r/bin/libyogurt-bigalloc.so', ...limits })
+      void e.load('m.gguf', 32768, 8192).catch(() => {})
+      expect(procs[0].env?.LD_PRELOAD).toBe('/r/bin/libyogurt-bigalloc.so:/home/me/other.so')
+      expect(procs[0].env?.YOGURT_ENGINE_GPU).toBeUndefined()
+      procs[0].emit('exit', 132)
+      void e.load('m.gguf', 32768, 8192).catch(() => {})
+      expect(procs[1].env?.LD_PRELOAD).toBe('/r/bin/libyogurt-bigalloc.so:/home/me/other.so')
+      expect(procs[1].env?.YOGURT_ENGINE_GPU).toBe('off')
+    } finally {
+      if (before === undefined) delete process.env.LD_PRELOAD
+      else process.env.LD_PRELOAD = before
+    }
+  })
+
+  it('without it (a Mac, Windows) the engine starts with the app\'s own environment, as before', async () => {
+    const e = new UtilityEngine('engine.js', { gpuFallback: true, ...limits })
+    void e.load('m.gguf', 32768, 8192).catch(() => {})
+    expect(procs[0].env).toBeUndefined()
+  })
+})
+
+describe('the engine\'s own lines reach main.log (#190)', () => {
+  it('a warning or info line from the worker is logged in main, tagged NOTES', () => {
+    const e = new UtilityEngine('engine.js', { gpuFallback: true, ...limits })
+    void e.count(['a']).catch(() => {})
+    procs[0].emit('message', { type: 'log', level: 'warn', text: 'the embedding model did not fit on the graphics' })
+    procs[0].emit('message', { type: 'log', level: 'info', text: 'notes engine: plans for 14.7 GiB of graphics memory' })
+    expect(console.warn).toHaveBeenCalledWith('NOTES', 'the embedding model did not fit on the graphics')
+    expect(console.info).toHaveBeenCalledWith('NOTES', 'notes engine: plans for 14.7 GiB of graphics memory')
   })
 })

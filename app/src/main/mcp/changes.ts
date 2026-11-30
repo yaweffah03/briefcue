@@ -45,11 +45,15 @@ export const changeTools: Tool[] = [
     { title: { type: 'string', description: 'At most 200 characters' }, event_id: { type: 'string' } }),
   tool('pause_recording', 'Pauses the recording (id: the meeting recording now, the one recording when left out).', { id }),
   tool('resume_recording', 'Carries on a paused recording.', { id }),
-  tool('stop_recording', 'Stops the recording. Yogurt then finishes the transcript and writes the summary.', { id }, [], true),
+  tool('stop_recording', 'Stops the recording. Transcription and summary follow the saved timing choices.', { id }, [], true),
   tool('set_custom_words', `Sets the custom words Yogurt spells right in transcripts and notes (names, products, acronyms), replacing the list: at most ${MAX_TERMS}, each at most ${MAX_TERM} characters. Gives the list kept.`,
     { words: { type: 'array', items: { type: 'string' } } }, ['words'], true),
   tool('set_spoken_language', 'Sets the language spoken in meetings: "en" (English only, the most accurate for English) or "multi" (any language, heard per meeting).',
     { language: { type: 'string', enum: ['en', 'multi'] } }, ['language']),
+  tool('set_transcription_timing', 'Sets when future recordings are transcribed.',
+    { timing: { type: 'string', enum: ['live', 'after-call', 'manual'] } }, ['timing']),
+  tool('set_summary_timing', 'Sets when future recordings are summarized.',
+    { timing: { type: 'string', enum: ['after-call', 'manual'] } }, ['timing']),
   tool('set_summary_language', `Sets the language Yogurt writes new summaries in: a language id (${LOCALES.map((l) => l.id).join(', ')}), or "" for each meeting's own language.`,
     { language: { type: 'string' } }, ['language']),
 ]
@@ -212,6 +216,18 @@ export function changeHandlers({ d, meetingOf, folderOf, summary, log }: Ctx): R
       if (!v) throw new Refusal('language is needed: "en" or "multi".')
       d.app.setSpoken(v)
       return `Meetings are now heard as ${v === 'en' ? 'English only' : 'any language'}.`
+    },
+    async set_transcription_timing(a) {
+      const value = oneOf(a, 'timing', ['live', 'after-call', 'manual'] as const)
+      if (!value) throw new Refusal('timing is required.')
+      d.app.setTranscriptionTiming(value)
+      return `Transcription timing is now ${value} for future recordings.`
+    },
+    async set_summary_timing(a) {
+      const value = oneOf(a, 'timing', ['after-call', 'manual'] as const)
+      if (!value) throw new Refusal('timing is required.')
+      d.app.setSummaryTiming(value)
+      return `Summary timing is now ${value} for future recordings.`
     },
     async set_summary_language(a) {
       const v = str(a, 'language', { max: 16 })

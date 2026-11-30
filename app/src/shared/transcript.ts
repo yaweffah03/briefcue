@@ -1,6 +1,7 @@
 import { AUDIO_SPEAKER } from './audioUpload'
 import { t } from './i18n'
 import type { LiveWord } from './liveWords'
+export { joinSaid, unspaced } from './said'
 /** A transcript line as the view needs it */
 type Said = { track: 'me' | 'them'; startMs: number; endMs: number; speaker: string | null; speakerColor?: number }
 
@@ -37,6 +38,11 @@ export function turns<L extends Pick<Said, 'track' | 'startMs' | 'speaker'> & { 
     else out.push([l])
   }
   return out
+}
+
+/** A final can correct its own start time. Anchor the row to the line before it. */
+export function transcriptRowKey(track: Said['track'], previous?: Pick<Said, 'track' | 'startMs'>): string {
+  return previous ? `${track}-after-${previous.track}:${previous.startMs}` : track
 }
 
 /** The index of the last line that started by ms (lines sorted by start), -1 for none: a binary search, for long meetings */

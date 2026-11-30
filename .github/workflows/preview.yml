@@ -1,6 +1,6 @@
 # By hand only (Actions → Preview builds → Run workflow): unsigned Windows and Linux installers, attached to the run
 # for testers. Nothing is published, and the Mac release (release.yml) is not touched.
-# The installers carry the recorder, the system and AI apps helpers (Rust) and whisper-server with its backends, built
+# The installers carry the recorder, the system and AI apps helpers (Rust) and whisper-server and parakeet-server with their backends, built
 # here by scripts/native.mjs. Each one is installed on the runner and its helpers are run from the install folder.
 # Linux builds on Ubuntu 22.04, so the AppImage's helpers run on glibc 2.35 and later.
 # release.yml calls this same workflow for a release's Windows and Linux files (installer, latest*.yml, blockmap, and
@@ -26,6 +26,8 @@ env:
   VULKAN_SDK_SHA256_LINUX: 3bf0f762afb6c79bc6a9d9fb5998745ccff928800a29619b501ed9de7fd9789b
   VULKAN_SDK_SHA256_WINDOWS: bcf2d75aa9556889ab974858666e20b3655b6055a0db704ccb47279ff33b5bfe
   MODELS_URL: https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1
+  # ggml-org/parakeet-GGUF at the commit the catalog uses
+  PARAKEET_URL: https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079
   CARGO_TERM_COLOR: always
 
 jobs:
@@ -210,6 +212,17 @@ jobs:
           mkdir -p "$RUNNER_TEMP/models" && cd "$RUNNER_TEMP/models"
           curl -sSfL --retry 3 -o ggml-tiny.en.bin "$MODELS_URL/ggml-tiny.en.bin"
           echo "921e4cf8686fdd993dcd081a5da5b6c365bfde1162e72b08d75ac75289920b1f  ggml-tiny.en.bin" | sha256sum -c -
+      - name: Parakeet model for the check (cached)
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/parakeet
+          key: parakeet-tdt-0.6b-v3-q8_0-35156454
+      - name: Parakeet model for the check
+        run: |
+          mkdir -p "$RUNNER_TEMP/parakeet" && cd "$RUNNER_TEMP/parakeet"
+          f=ggml-parakeet-tdt-0.6b-v3-q8_0.bin; sum=4d64e9e96c2792186d072fde0034df0ad670cf680a2f53069052ead827fd600e
+          echo "$sum  $f" | sha256sum -c - >/dev/null 2>&1 || curl -sSfL --retry 3 -o "$f" "$PARAKEET_URL/$f"
+          echo "$sum  $f" | sha256sum -c -
       - name: The installed helpers run
         timeout-minutes: 5
         run: |
@@ -222,3 +235,11 @@ jobs:
           exe="$INSTALLED/bin/whisper-server"; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
           node app/scripts/whisper-smoke.mjs --bin "$exe" --model "$RUNNER_TEMP/models/ggml-tiny.en.bin" \
             --vad "$INSTALLED/vad/ggml-silero-v6.2.0.bin" --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --runs 1 --label installed
+      # the way the app starts it on Windows and Linux: on the processor alone
+      - name: The installed parakeet-server transcribes
+        if: always() && env.INSTALLED != ''
+        timeout-minutes: 10
+        run: |
+          exe="$INSTALLED/bin/parakeet-server"; [ "$RUNNER_OS" = Windows ] && exe=$exe.exe
+          node app/scripts/whisper-smoke.mjs --engine parakeet --cpu --bin "$exe" --model "$RUNNER_TEMP/parakeet/ggml-parakeet-tdt-0.6b-v3-q8_0.bin" \
+            --wav app/native/.whisper-build/samples/jfk.wav --expect country,ask --silence --runs 1 --label installed-parakeet

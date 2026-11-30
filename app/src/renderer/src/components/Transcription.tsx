@@ -13,23 +13,25 @@ export function TranscriptionControl({state,onStop}:{state:TranscriptionState;on
 }
 
 export type TranscriptNotice =
+  | { kind: 'after-call' }
+  | { kind: 'manual-call' }
   | { kind: 'waiting'; state: 'waiting-model' | 'waiting-recording' }
-  | { kind: 'transcribe'; state?: 'stopped' | 'error'; run: () => void; disabled: boolean }
+  | { kind: 'transcribe'; state?: 'manual' | 'stopped' | 'error'; run: () => void; disabled: boolean }
   | { kind: 'upload'; run: () => void }
 
-export function transcriptionNotice(state: TranscriptionState | undefined, run: () => void, disabled: boolean): TranscriptNotice | undefined {
+export function transcriptionNotice(state: TranscriptionState | null | undefined, run: () => void, disabled: boolean): TranscriptNotice | undefined {
   if (state === 'waiting-model' || state === 'waiting-recording') return { kind: 'waiting', state }
-  if (!state || state === 'stopped' || state === 'error') return { kind: 'transcribe', state, run, disabled }
+  if (!state || state === 'manual' || state === 'stopped' || state === 'error') return { kind: 'transcribe', state: state ?? undefined, run, disabled }
 }
 
 export function TranscriptionNotice({ notice, centered, hasLines }: { notice: TranscriptNotice; centered: boolean; hasLines: boolean }) {
-  if (notice.kind === 'waiting') return <p role="status" className={centered ? undefined : 'transcription-notice text-xs text-muted'}>{transcriptionLabel(notice.state)}</p>
+  if (notice.kind === 'manual-call' || notice.kind === 'after-call' || notice.kind === 'waiting') return <p role="status" className={centered ? undefined : 'transcription-notice text-xs text-muted'}>{notice.kind === 'manual-call' ? t('You can transcribe this call when you are ready.') : notice.kind === 'after-call' ? t('Yogurt will transcribe this call after you stop recording.') : transcriptionLabel(notice.state)}</p>
 
   const upload = notice.kind === 'upload'
-  const message = upload ? t("Yogurt couldn't read this audio file.") : transcriptionLabel(notice.state)
+  const message = upload ? t("Yogurt couldn't read this audio file.") : notice.state === 'manual' ? t('You can transcribe this call when you are ready.') : transcriptionLabel(notice.state)
   const label = upload ? t('Upload a file') : hasLines ? t('Continue transcription') : t('Transcribe')
   const button = <button type="button" data-testid={upload ? undefined : 'transcription-continue'} disabled={!upload && notice.disabled} onClick={notice.run}
-    className={centered || upload ? 'workspace-button' : 'summary-generate flex items-center gap-2.5 rounded-xl px-3 py-2 text-start text-sm whitespace-nowrap text-ink hover:bg-[var(--line)] focus-visible:bg-[var(--line)] disabled:opacity-50'}>
+    className={centered || upload ? `workspace-button${!upload && notice.state === 'manual' ? ' primary' : ''}` : 'summary-generate flex items-center gap-2.5 rounded-xl px-3 py-2 text-start text-sm whitespace-nowrap text-ink hover:bg-[var(--line)] focus-visible:bg-[var(--line)] disabled:opacity-50'}>
     {!centered && !upload && <AudioLines size={15} className="text-muted" aria-hidden="true" />}{label}
   </button>
 

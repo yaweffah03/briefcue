@@ -18,9 +18,11 @@ const SAYS = {
   ],
 } as const
 
-export async function fakeTranscribe(c: Chunk, o?: { partial?: boolean }, prompt = '', language?: string): Promise<Line[]> {
-  fakePrompts.whisper.push(prompt)
+export async function fakeTranscribe(c: Chunk, o?: { partial?: boolean }, prompt = '', language?: string, engine: 'parakeet' | 'whisper' = 'whisper'): Promise<Line[]> {
+  // Parakeet takes no prompt: only whisper is given the meeting's names and jargon
+  if (engine === 'whisper') fakePrompts.whisper.push(prompt)
   fakePrompts.languages.push(language ?? 'auto')
+  fakePrompts.engines.push(engine)
   const near = SAYS[c.track].reduce((a, b) => (Math.abs(b.at - c.startMs) < Math.abs(a.at - c.startMs) ? b : a))
   // a partial: the first words, about as many as have been said so far
   const words = near.text.split(' ')

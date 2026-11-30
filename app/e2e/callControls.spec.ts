@@ -16,7 +16,7 @@ test('paused recording controls fit the minimum window and keep focus inside eac
   const { app, page } = await launch()
   try {
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(720, 520))
-    await page.locator('#workspace-actions').getByRole('button', { name: 'Start recording', exact: true }).click()
+    await page.locator('#workspace-actions').getByRole('button', { name: 'Record', exact: true }).click()
     const stop = page.getByTestId('note-stop'), pause = page.getByTestId('note-pause')
     const tooltip = page.getByRole('tooltip')
     await expect(pause).toHaveAccessibleName('Pause recording')
@@ -47,7 +47,9 @@ test('paused recording controls fit the minimum window and keep focus inside eac
     expect(box!.x).toBeGreaterThanOrEqual(0)
     expect(box!.x + box!.width).toBeLessThanOrEqual(720)
     expect(box!.height).toBe(30)
-    await expect(buttons).toHaveCount(2)
+    await expect(buttons).toHaveCount(3)
+    const mic = group.getByRole('button', { name: 'Mute my mic', exact: true })
+    await expect(mic).toBeDisabled()
     await expect(page.getByTestId('note-pause')).toHaveText('')
     await expect(page.getByTestId('note-pause')).toHaveAccessibleName('Resume recording')
     await page.keyboard.press('Tab')
@@ -76,6 +78,7 @@ test('paused recording controls fit the minimum window and keep focus inside eac
     await group.evaluate((el, value) => { el.dataset.treatment = value! }, selected)
     await page.getByTestId('note-pause').click()
     await expect(page.getByTestId('note-state')).toHaveAttribute('data-paused', 'false')
+    await expect(mic).toBeEnabled()
     await expect(page.getByTestId('note-wave')).toBeVisible()
     await expect(group).not.toContainText('Recording')
     await page.getByTestId('note-stop').click()
@@ -86,7 +89,7 @@ test('paused recording controls fit the minimum window and keep focus inside eac
 test('Custom words has the same visible unfocused field boundary in light and dark mode', async ({}, testInfo) => {
   const { app, page } = await launch()
   try {
-    await openFromCorner(page, 'settings-open')
+    await openFromCorner(page, 'settings-open', 'recording')
     for (const theme of ['light', 'dark'] as const) {
       await page.evaluate(theme => window.yogurt.settings.setTheme(theme), theme)
       const input = page.getByTestId('jargon-input')

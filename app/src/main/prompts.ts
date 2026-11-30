@@ -17,7 +17,7 @@ function createCard(kind: PromptView['kind'], os = 'darwin'): BrowserWindow {
   const background = () => nativeTheme.shouldUseDarkColors ? '#29292B' : '#FFFFFF'
   // A Mac: the Take notes card is a non-activating panel like the widget, so clicking it (its X included) never makes
   // Yogurt the active app and brings its window forward. The stop card takes keyboard focus, so it stays a plain window.
-  const type = floatingType(os, kind === 'start' ? 'panel' : undefined)
+  const type = floatingType(os, kind === 'start' ? 'panel' : undefined, kind === 'stop')
   const w = new BrowserWindow({
     ...(type ? { type } : {}),
     width, height, x: workArea.x + workArea.width - width - 16, y: workArea.y + 12,
@@ -118,7 +118,11 @@ export function createPrompts(d: {
       close()
       if (d.windowVisible()) return
       const title = t('Recording stopped when the call ended.'), body = m.title
-      const click = () => { notice?.n?.close(); notice = null; d.open(m.id) }
+      const click = () => {
+        if (notice?.click !== click) return
+        close()
+        d.open(m.id)
+      }
       notice = { title, body, click }
       if (!BACKGROUND && Notification.isSupported()) {
         const n = new Notification({ title, body, silent: true })

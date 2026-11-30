@@ -28,8 +28,20 @@ export const KEEPS_UP_RTF = 0.5
  * transcript ends at most about a quarter of its length after the meeting does.
  */
 export const LAGS_A_LITTLE_RTF = 1.25
+/**
+ * Parakeet is timed like the whisper models (the same clip, threads and warm-up, a careful reading, on the processor)
+ * and judged by the same rule: it reads live only where it keeps up with two voices. Slower than that, or out of time
+ * (null), and whisper is picked as before.
+ */
+export const parakeetKeepsUp = (rtf: number | null | undefined): boolean => typeof rtf === 'number' && rtf <= KEEPS_UP_RTF
+
 /** part of the speed check's key: a change to how it picks measures every computer again, once */
-export const SPEED_CHECK_VERSION = 'v2'
+export const SPEED_CHECK_VERSION = 'v3'
+/**
+ * A model that reads the clip within twice its length is good enough to transcribe a meeting from its recording after
+ * it ends (#107: small on a slow processor, for languages base and tiny read poorly). The speed check times up to this.
+ */
+export const AFTER_MEETING_RTF = 2
 
 /**
  * Windows and Linux: the speech models the speed check tries, best first (a Mac has none: it never measures). On the
@@ -44,15 +56,47 @@ export function asrCandidates(hw: Hardware, c: Catalog, opts: { exclude?: string
 /**
  * Times the candidates in order and keeps the first that keeps up; nothing smaller is timed after it.
  * measure gives the realtime factor (time taken over the clip's length), or null when it ran out of time.
+ *
+ * cpuToo: a model that is too slow on the graphics is timed on the processor too. Graphics built into the processor
+ * (a Radeon 680M through Vulkan) can be slower there than the processor itself; whichever keeps up is kept (cpu: true).
+ *
+ * None keeps up: there is still a model, never none (a computer that once got "too slow" could not record at all). It
+ * is read after the meeting instead of live (afterMeeting): the best one that read the clip within its own length,
+ * else the fastest, else the smallest. A meeting is recorded either way and its transcript follows.
+ *
+ * weak: models poor outside English (base, tiny). When one is kept, the best model before it that read the clip within
+ * AFTER_MEETING_RTF is named too (multi): meetings in other languages are read with it after they end (#107).
  */
-export async function pickBySpeed<M extends { id: string }>(candidates: M[], measure: (m: M) => Promise<number | null>, opts: { lagsOk?: (m: M) => boolean } = {}): Promise<{ model: M | null; rtf: Record<string, number | null> }> {
+export async function pickBySpeed<M extends { id: string }>(candidates: M[], measure: (m: M, onCpu?: boolean) => Promise<number | null>, opts: { lagsOk?: (m: M) => boolean; cpuToo?: (m: M) => boolean; weak?: (m: M) => boolean } = {}): Promise<{ model: M | null; rtf: Record<string, number | null>; cpuRtf?: Record<string, number | null>; cpu?: true; afterMeeting?: true; multi?: { model: M; cpu?: true } }> {
   const rtf: Record<string, number | null> = {}
+  const cpuRtf: Record<string, number | null> = {}
+  const withCpu = () => (Object.keys(cpuRtf).length ? { cpuRtf } : {})
+  const keepsUp = (m: M, r: number | null) => r !== null && r <= (opts.lagsOk?.(m) ? LAGS_A_LITTLE_RTF : KEEPS_UP_RTF)
+  const best = (m: M) => {
+    const g = rtf[m.id] ?? Infinity, c = cpuRtf[m.id] ?? Infinity
+    return { m, t: Math.min(g, c), cpu: c < g }
+  }
+  /** for a weak model kept: the best one before it that can read a recording after the meeting */
+  const multiFor = (kept: M) => {
+    if (!opts.weak?.(kept)) return {}
+    const b = candidates.slice(0, candidates.indexOf(kept)).map(best).find((x) => x.t <= AFTER_MEETING_RTF)
+    return b ? { multi: { model: b.m, ...(b.cpu ? { cpu: true as const } : {}) } } : {}
+  }
   for (const m of candidates) {
     const r = await measure(m)
     rtf[m.id] = r
-    if (r !== null && r <= (opts.lagsOk?.(m) ? LAGS_A_LITTLE_RTF : KEEPS_UP_RTF)) return { model: m, rtf }
+    if (keepsUp(m, r)) return { model: m, rtf, ...withCpu(), ...multiFor(m) }
+    if (opts.cpuToo?.(m)) {
+      const c = await measure(m, true)
+      cpuRtf[m.id] = c
+      if (keepsUp(m, c)) return { model: m, rtf, cpuRtf, cpu: true, ...multiFor(m) }
+    }
   }
-  return { model: null, rtf }
+  const timed = candidates.map(best)
+  const fastest = timed.filter((x) => Number.isFinite(x.t)).sort((a, b) => a.t - b.t)[0]
+  const chosen = timed.find((x) => x.t <= 1) ?? fastest ?? (candidates.length ? { m: candidates[candidates.length - 1], cpu: false } : undefined)
+  if (!chosen) return { model: null, rtf }
+  return { model: chosen.m, rtf, ...withCpu(), ...(chosen.cpu ? { cpu: true as const } : {}), afterMeeting: true, ...multiFor(chosen.m) }
 }
 
 /** What the speed depends on: the processor and the graphics. A different one of either and the check runs again. */

@@ -64,6 +64,14 @@ const api: YogurtApi = {
     endDrag: () => { ipcRenderer.send('widget:drag-end') },
     size: (w, h) => { ipcRenderer.send('widget:size', w, h) },
   },
+  liveBrief: {
+    get: id => ipcRenderer.invoke('live-brief:get', id),
+    upload: id => ipcRenderer.invoke('live-brief:upload', id),
+    remove: id => ipcRenderer.invoke('live-brief:remove', id),
+    setZone: (id, zone) => ipcRenderer.invoke('live-brief:zone', id, zone),
+    ask: (id, question, live) => ipcRenderer.invoke('live-brief:ask', id, question, live),
+    draft: (id, entryId, live) => ipcRenderer.invoke('live-brief:draft', id, entryId, live),
+  },
   meetings: {
     takeRecordingReminder: () => ipcRenderer.invoke('meetings:take-recording-reminder'),
     get: (id) => ipcRenderer.invoke('meetings:get', id),
@@ -204,6 +212,7 @@ const api: YogurtApi = {
     list: () => ipcRenderer.invoke('calendar:list'),
     setEnabled: (id, enabled) => ipcRenderer.invoke('calendar:set-enabled', id, enabled),
     setHideWithoutLink: (hide) => ipcRenderer.invoke('calendar:set-hide-without-link', hide),
+    setAlerts: enabled => ipcRenderer.invoke('calendar:set-alerts', enabled),
     onChange: (cb) => { ipcRenderer.on('calendar:changed', cb); return () => { ipcRenderer.off('calendar:changed', cb) } },
     comingUp: () => ipcRenderer.invoke('calendar:coming-up'),
     connect: () => ipcRenderer.invoke('calendar:connect'),

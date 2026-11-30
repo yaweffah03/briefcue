@@ -20,6 +20,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   showInMenuBar?: boolean
   /** Show a meeting title beside the icon or in its tooltip. Defaults on. */
   showNextMeeting?: boolean
+  /** Desktop alerts for upcoming events. */
+  calendarAlerts?: boolean
   /** the floating recording control; on by default */
   showRecordingPill?: boolean
   /** the Dock icon; on unless turned off */

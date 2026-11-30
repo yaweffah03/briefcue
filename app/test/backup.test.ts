@@ -55,6 +55,19 @@ describe('backup merge', () => {
     mergeBackup(into.db, from.db)
     expect(into.meeting(note.id)).toMatchObject({ attendees: [], keepAttendees: true })
   })
+  it('restores saved brief answers with their original excerpts and model citations', () => {
+    const from = fresh(), into = fresh()
+    const m = fill(from, 'Pilot', 'budget')
+    const answer = { name: 'pilot.md', question: 'What is the budget?', sources: [{ id: 1, text: 'The budget is €12,500.' }] }
+    const answerId = from.saveBriefAnswer(m.id, answer)
+    expect(from.saveBriefAnswer(m.id, { ...answer, question: 'WHAT IS THE BUDGET' })).toBe(answerId)
+    const draft = { text: '€12,500 [1].', citations: [1] }
+    from.setBriefAnswerDraft(m.id, answerId, draft)
+    from.setBriefDocument(m.id, null, null)
+    mergeBackup(into.db, from.db)
+    expect(into.briefAnswers(m.id)).toEqual([{ id: expect.any(Number), ...answer, draft }])
+  })
+
   it('a backup from when voices had letters: its lines of the other side come in as Them', () => {
     const from = fresh(), into = fresh()
     const m = fill(from, 'Old', 'letters')
@@ -147,7 +160,7 @@ describe('backup merge', () => {
 
   it('knows every table that holds a meeting\'s rows, and every table is one of them', () => {
     const s = fresh()
-    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'notes', 'segments', 'transcription_drafts'])
+    expect(meetingTables(s.db).map((t) => t.table).sort()).toEqual(['chat_turns', 'folder_meetings', 'library_chunks', 'library_sources', 'live_brief_answers', 'live_briefs', 'notes', 'segments', 'transcription_drafts'])
     // a new table that is not tied to a meeting would be left out of backups: decide what a backup does with it, then list it here
     const all = (s.db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%'").all() as Array<{ name: string }>).map((r) => r.name)
     expect(all.filter((t) => t !== 'meetings' && !meetingTables(s.db).some((m) => m.table === t)).sort()).toEqual(['companion_changes', 'companion_devices', 'companion_meta', 'conversation_turns', 'conversations', 'folders', 'own_emails', 'people'])

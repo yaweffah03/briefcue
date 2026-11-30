@@ -1071,3 +1071,29 @@ button.primary:disabled { background:var(--control);border-color:transparent;box
 .folder-meeting-choice:has(:disabled) { cursor:default; }
 .folder-meeting-choice:focus-within { background:var(--selected); }
 @media (hover:hover) { .folder-meeting-choice:hover:has(:enabled) { background:var(--control-hover); } }
+
+.live-brief { margin-block:12px 4px; font-size:12px; }
+.live-brief-bar, .live-brief-file, .live-brief-query, .live-brief-clocks, .live-brief-auto {
+  display:flex; align-items:center; flex-wrap:wrap; gap:8px;
+}
+.live-brief-file { min-width:0; }
+.live-brief-file span { max-width:24ch; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--muted); }
+.live-brief-clocks { color:var(--muted); gap:12px; }
+.live-brief-clocks strong { color:var(--ink); margin-inline-start:3px; font-variant-numeric:tabular-nums; }
+.live-brief-panel {
+  background:var(--card); border:1px solid var(--line); border-radius:12px;
+  margin-block-start:8px; padding:10px 12px; max-height:min(32vh, 290px); overflow-y:auto;
+}
+.live-brief-panel > * + * { margin-block-start:8px; }
+.live-brief-panel label select { margin-inline-start:6px; max-width:min(100%, 170px); }
+.live-brief-panel select, .live-brief-query input {
+  border:1px solid var(--line); border-radius:6px; padding:4px 7px; background:var(--card); color:inherit;
+}
+.live-brief-query input { flex:1 1 160px; min-width:0; }
+.live-brief-answer { border-block-start:1px solid var(--line); padding-block-start:7px; }
+.live-brief-answer > * + * { margin-block-start:5px; }
+.live-brief-answer summary { cursor:pointer; color:var(--accent); overflow-wrap:anywhere; }
+.live-brief-answer blockquote {
+  color:var(--muted); white-space:pre-wrap; overflow-wrap:anywhere;
+  border-inline-start:2px solid var(--line); padding-inline-start:8px;
+}

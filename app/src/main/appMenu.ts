@@ -1,5 +1,6 @@
 import { app, ipcMain, Menu, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import { onLanguage, t } from '../shared/i18n'
+import { appName } from '../shared/brand'
 
 /**
  * The Mac's menu bar for Yogurt: Electron's own menu, with every label in the interface language
@@ -65,7 +66,7 @@ function pcMenuTemplate(sidebar?: { open: boolean | null; toggle(): void }): Men
   return [
     { label: t('File'), submenu: [
       { role: 'close', label: t('Close Window'), accelerator: 'Ctrl+W' },
-      { role: 'quit', label: t('Quit {app}', { app: 'Yogurt' }), accelerator: 'Ctrl+Q' },
+      { role: 'quit', label: t('Quit {app}', { app: appName }), accelerator: 'Ctrl+Q' },
     ] },
     { label: t('Edit'), submenu: [
       { role: 'undo', label: t('Undo') },

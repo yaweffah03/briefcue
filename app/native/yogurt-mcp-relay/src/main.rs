@@ -18,6 +18,11 @@ const NOT_RUNNING: &str = "Yogurt isn't running, and it couldn't be opened. Open
 const TOO_LONG: &str = "Yogurt's folder path is too long for its connection.";
 #[cfg_attr(unix, allow(dead_code))]
 const PIPE_PREFIX: &str = r"\\.\pipe\yogurt-mcp-";
+const WINDOWS_APP: (&str, &str) = if option_env!("BRIEFCUE_BUILD").is_some() {
+    ("Briefcue", "Briefcue.exe")
+} else {
+    ("Yogurt", "Yogurt.exe")
+};
 #[cfg_attr(windows, allow(dead_code))]
 /// a Unix socket path, its ending zero included, fits in sun_path (108 bytes on Linux)
 const SUN_PATH: usize = 108;
@@ -35,7 +40,7 @@ fn profile(windows: bool, var: impl Fn(&str) -> Option<OsString>) -> Option<Path
         return Some(p.into());
     }
     if windows {
-        return set("APPDATA").map(|a| PathBuf::from(a).join("Yogurt"));
+        return set("APPDATA").map(|a| PathBuf::from(a).join(WINDOWS_APP.0));
     }
     set("XDG_CONFIG_HOME")
         .map(PathBuf::from)
@@ -65,7 +70,7 @@ fn launch_target(windows: bool, recorded: Option<String>, exe: Option<PathBuf>) 
     let bin = exe.parent()?;
     let resources = bin.parent()?;
     let named = |p: &Path, n: &str| p.file_name().is_some_and(|f| f.eq_ignore_ascii_case(n));
-    (named(bin, "bin") && named(resources, "resources")).then(|| resources.parent().map(|app| app.join("Yogurt.exe")))?
+    (named(bin, "bin") && named(resources, "resources")).then(|| resources.parent().map(|app| app.join(WINDOWS_APP.1)))?
 }
 
 #[cfg_attr(windows, allow(dead_code))]
@@ -330,7 +335,7 @@ mod tests {
     #[test]
     fn profile_is_where_electron_puts_it() {
         let win = env_of(&[("APPDATA", r"C:\Users\sam\AppData\Roaming"), ("HOME", "/h")]);
-        assert_eq!(profile(true, &win), Some(PathBuf::from(r"C:\Users\sam\AppData\Roaming").join("Yogurt")));
+        assert_eq!(profile(true, &win), Some(PathBuf::from(r"C:\Users\sam\AppData\Roaming").join(WINDOWS_APP.0)));
         assert_eq!(profile(false, env_of(&[("HOME", "/home/sam")])), Some(PathBuf::from("/home/sam/.config/Yogurt")));
         assert_eq!(profile(false, env_of(&[("HOME", "/home/sam"), ("XDG_CONFIG_HOME", "/cfg")])), Some(PathBuf::from("/cfg/Yogurt")));
         // empty means not set, as for Electron
@@ -368,7 +373,7 @@ mod tests {
     #[test]
     fn windows_falls_back_to_the_install_folder() {
         let exe = PathBuf::from(r"C:\Users\sam\AppData\Local\Programs\Yogurt\resources\bin\yogurt-mcp.exe");
-        assert_eq!(launch_target(true, None, Some(exe)), Some(PathBuf::from(r"C:\Users\sam\AppData\Local\Programs\Yogurt\Yogurt.exe")));
+        assert_eq!(launch_target(true, None, Some(exe)), Some(PathBuf::from(r"C:\Users\sam\AppData\Local\Programs\Yogurt").join(WINDOWS_APP.1)));
         assert_eq!(launch_target(true, None, Some(PathBuf::from(r"C:\tools\yogurt-mcp.exe"))), None);
     }
 

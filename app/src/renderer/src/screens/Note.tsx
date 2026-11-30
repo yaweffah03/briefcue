@@ -1,3 +1,4 @@
+import { LiveBrief } from '../components/LiveBrief'
 import { InlineError, ReadError } from '../components/InlineError'
 import { TranscriptionControl, transcriptionNotice } from '../components/Transcription'
 import { transcriptionBusy } from '../../../shared/transcription'
@@ -427,6 +428,8 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
                 <button data-testid="note-restore" onClick={() => void window.yogurt.meetings.restore(id)} className="workspace-button"><RotateCcw size={13} aria-hidden="true" />{t('Restore')}</button>
               </div>
             )}
+
+          {!trashed && <LiveBrief key={id} id={id} recording={recording && !finishing} paused={!!m.paused} />}
 
           <div ref={primaryTabs} className="note-primary-tabs" data-summary-arriving={finishRequested && hasEnhanced && !reducedMotion}>
             <div role="tablist" aria-label={t('Meeting view')} className="contents">

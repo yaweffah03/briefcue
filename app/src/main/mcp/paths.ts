@@ -18,13 +18,13 @@ export function mcpAddress(platform: string, profile: string, id: string): strin
 }
 
 /**
- * What the helper starts when Yogurt is closed. Windows: the installed Yogurt.exe. Linux: the AppImage, wherever
- * it was started from this time. A Mac opens Yogurt by its bundle id, and a dev or test run would start a bare Electron.
+ * What the helper starts when Yogurt is closed. Windows: the installed Yogurt.exe. Linux: the installed launcher
+ * or the AppImage. A Mac opens Yogurt by its bundle id, and a dev or test run would start a bare Electron.
  */
 export function launchCommand(platform: string, packaged: boolean, execPath: string, env: Record<string, string | undefined>): string | undefined {
   if (!packaged) return undefined
   if (platform === 'win32') return execPath
-  if (platform === 'linux') return env.APPIMAGE || undefined
+  if (platform === 'linux') return env.YOGURT_LINUX_LAUNCHER || env.APPIMAGE || undefined
   return undefined
 }
 

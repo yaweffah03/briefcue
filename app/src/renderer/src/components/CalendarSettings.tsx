@@ -5,6 +5,7 @@ import { Loading } from './Loading'
 import { LoadingContent } from './LoadingContent'
 import { CalendarLinkForm } from './CalendarLinkForm'
 import { moreItems, t } from '../../../shared/i18n'
+import { appName } from '../../../shared/brand'
 
 let expanded = false
 
@@ -47,6 +48,15 @@ export function CalendarSettings({ connect = false }: { connect?: boolean } = {}
     setView({ ...view, hideEventsWithoutCallLink: hide })
     try {
       if (!await window.yogurt.calendar.setHideWithoutLink(hide)) throw new Error('Calendar unavailable')
+    } catch { setError(true); reload() } finally { setBusy(false) }
+  }
+  const toggleAlerts = async () => {
+    if (!view) return
+    const alerts = !view.alerts
+    setBusy(true); setError(false)
+    try {
+      if (!await window.yogurt.calendar.setAlerts(alerts)) throw new Error('Calendar alerts unavailable')
+      setView(current => current && { ...current, alerts })
     } catch { setError(true); reload() } finally { setBusy(false) }
   }
   const selected = view?.calendars.filter(c => c.enabled) ?? []
@@ -110,6 +120,15 @@ export function CalendarSettings({ connect = false }: { connect?: boolean } = {}
             <button type="button" data-testid="calendar-call-link-toggle" role="switch" aria-checked={view.hideEventsWithoutCallLink}
               aria-label={t('Hide events without a call link')} aria-describedby="calendar-call-link-description" disabled={busy}
               onClick={() => void hideWithoutLink()} className="settings-toggle"><span className="settings-toggle-knob" /></button>
+          </div>
+          <div className="settings-row">
+            <div className="settings-row-copy">
+              <p className="settings-label">Upcoming meeting alerts</p>
+              <p id="calendar-alert-description" className="settings-description">Show a desktop notification about five minutes before a meeting while {appName} is running.</p>
+            </div>
+            <button type="button" role="switch" aria-checked={!!view.alerts} aria-label="Upcoming meeting alerts"
+              aria-describedby="calendar-alert-description" disabled={busy} onClick={() => void toggleAlerts()}
+              className="settings-toggle"><span className="settings-toggle-knob" /></button>
           </div>
           {!link && <div className="settings-row">
             <span className="settings-row-copy"><span className="settings-label">{t('Calendar access')}</span><span className="settings-description block">{t('Remove Yogurt’s access in System Settings.')}</span></span>

@@ -20,8 +20,8 @@ describe('Windows installer', () => {
   it('asks where the models go after the install folder, never on an update or when models already exist, and saves it where the app reads it', () => {
     expect(nsh).toContain('!macro customPageAfterChangeDir')
     expect(nsh).toContain('${If} ${Silent}')
-    expect(nsh).toContain('$APPDATA\\Yogurt\\models\\*.*')
-    expect(nsh).toContain('$APPDATA\\Yogurt\\models-dir.txt')
+    expect(nsh).toContain('$APPDATA\\${PRODUCT_NAME}\\models\\*.*')
+    expect(nsh).toContain('$APPDATA\\${PRODUCT_NAME}\\models-dir.txt')
     expect(nsh).toContain('FileWriteUTF16LE')
   })
   it('the models page has its own heading, not the install folder page\'s', () => {

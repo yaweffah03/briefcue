@@ -26,6 +26,7 @@ function writeWhole(path: string, text: string) {
 
 /** Linux: AI apps are given a copy in the profile folder, because the AppImage's own path moves each launch */
 function copyHelper(profile: string): string | undefined {
+  if (process.platform === 'linux' && process.env.YOGURT_LINUX_LAUNCHER) return undefined
   const dest = helperCopyPath(process.platform, profile)
   if (!dest) return undefined
   try { installHelper(mcpHelperPath(), dest) } catch (e) { console.error('mcp: could not copy the helper to the profile folder', e) }

@@ -1,3 +1,5 @@
+import type { SavedBriefAnswer } from '../../shared/liveBrief'
+import { withBriefAnswers } from './briefAnswers'
 import { attendeeMembership as stamp } from '../../shared/people'
 import type { Meeting, Store } from '../store'
 import type { NotesModel } from './model'
@@ -21,6 +23,7 @@ const DRAFT_EVERY_MS = 50
  */
 export function hookNotes(p: {
   store: Pick<Store, 'meeting' | 'notes' | 'setNotes' | 'writtenWith' | 'setWrittenWith' | 'segments' | 'updateMeeting' | 'unenhancedMeetings'>
+  briefAnswers?: (id: string) => SavedBriefAnswer[]
   queue: Queue
   model: Pick<NotesModel, 'llm'> & Partial<Pick<NotesModel, 'needsLoad'>>
   /** Windows and Linux: say when the notes wait for the model to load (a Mac shows what it always did) */
@@ -123,8 +126,15 @@ export function hookNotes(p: {
     const was = currentNotes(id)
     const mine = was.mine
     const segments = p.store.segments(id)
-    // nothing said and nothing typed: there is nothing to write up
-    if (!segments.length && !mine.trim()) { if (!quiet) finish(m, 'empty'); return }
+    const answers = p.briefAnswers?.(id) ?? []
+    if (!segments.length && !mine.trim()) {
+      if (!quiet && answers.length) {
+        p.store.setNotes(id, { enhanced: withBriefAnswers('', answers), edited: false })
+        p.store.setWrittenWith(id, stamp(m.attendees))
+        finish(m, 'done')
+      } else if (!quiet) finish(m, 'empty')
+      return
+    }
     // still "getting ready" while the model loads: "writing" comes with the first words (or a long meeting's first part)
     // the people the prompt is built with: a change while writing then still marks these notes as out of date
     const used = { stamp: stamp(m.attendees) }
@@ -142,13 +152,14 @@ export function hookNotes(p: {
       // a generic title (or one made from earlier notes) gets one from these notes; theirs or the calendar's never
       const retitle = (x: Meeting) => x.titleSource === 'generic' || x.titleSource === 'auto'
       let askTitle: ((llm: Llm) => Promise<string>) | undefined
-      const md = await enhance({ signal, meeting: m, mine, segments, language, note, summaryLanguage: p.summaryLanguage?.(), me: p.me?.(), words: meetingWords(m), ...(retitle(m) ? { titleLater: (ask) => { askTitle = ask } } : {}) }, llm, (t) => {
+      const generated = await enhance({ signal, meeting: m, mine, segments, language, note, summaryLanguage: p.summaryLanguage?.(), me: p.me?.(), words: meetingWords(m), ...(retitle(m) ? { titleLater: (ask) => { askTitle = ask } } : {}) }, llm, (t) => {
         if (quiet || signal.aborted) return
         draft += t
         if (timer) return
         const wait = DRAFT_EVERY_MS - (Date.now() - last)
         if (wait <= 0) flush(); else timer = setTimeout(flush, wait)
       }, (part, of) => { if (!signal.aborted && !quiet) set(id, 'writing', '', { part, of }) }, p.earlier?.(id))
+      const md = withBriefAnswers(generated, answers)
       if (timer) clearTimeout(timer)
       if (quiet) {
         // stopped for a recording: the queue runs it again. Edited (or written again by hand) meanwhile: theirs stands
@@ -228,6 +239,9 @@ export function hookNotes(p: {
     console.info('NOTES', `queued the notes of ${id}`)
     stopped.delete(id)
     set(id, 'waiting')
+    if (p.briefAnswers?.(id).length && !p.store.segments(id, { last: 1 }).length && !currentNotes(id).mine.trim()) {
+      return write(id, new AbortController().signal, false, note)
+    }
     return p.queue.enqueue((signal) => write(id, signal, false, note), 'enhance', id).catch(() => {})
   }
 

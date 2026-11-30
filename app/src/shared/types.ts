@@ -1,3 +1,4 @@
+import type { BriefAnswer, BriefDraft, BriefSettings, BriefUpload } from './liveBrief'
 import type { CompanionStatus } from './companion'
 import type { MeterPacket } from './speechWave'
 import type { AudioUploadFile, AudioUploadStatus } from './audioUpload'
@@ -74,6 +75,14 @@ export type YogurtApi = {
     endDrag(): void
     /** the resting pill size, keeping its right edge fixed */
     size(w: number, h: number): void
+  }
+  liveBrief: {
+    get(id: string): Promise<BriefSettings | null>
+    upload(id: string): Promise<BriefUpload>
+    remove(id: string): Promise<boolean>
+    setZone(id: string, zone: string | null): Promise<boolean>
+    ask(id: string, question: string, live: string): Promise<BriefAnswer | null>
+    draft(id: string, entryId: number, live: string): Promise<BriefDraft | null>
   }
   meetings: {
     /** consumes the initial recording reminder once, never on Resume */
@@ -256,9 +265,10 @@ export type YogurtApi = {
   /** the Mac's calendar: what is still to come today and tomorrow */
   calendar: {
     /** status: any calendar at all; systemStatus: the Mac's own calendars, apart from calendar links. link: a calendar link (removable) */
-    list(): Promise<{ status: CalendarStatus; systemStatus?: CalendarStatus; calendars: (CalendarSource & { enabled: boolean; link?: boolean })[]; hideEventsWithoutCallLink: boolean }>
+    list(): Promise<{ status: CalendarStatus; systemStatus?: CalendarStatus; calendars: (CalendarSource & { enabled: boolean; link?: boolean })[]; hideEventsWithoutCallLink: boolean; alerts?: boolean }>
     setEnabled(id: string, enabled: boolean): Promise<boolean>
     setHideWithoutLink(hide: boolean): Promise<boolean>
+    setAlerts(enabled: boolean): Promise<boolean>
     onChange(cb: () => void): () => void
     comingUp(): Promise<{ status: CalendarStatus; events: CalEvent[] }>
     /** not asked yet: asks; turned off: opens the Mac's settings */

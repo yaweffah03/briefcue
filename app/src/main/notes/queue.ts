@@ -6,7 +6,7 @@ import { CONTEXT } from '../../shared/engine-protocol'
  * meeting records, and gives way to anything else (run again after: what it did stays done).
  * folder: one folder proposal per meeting, with the same priority and recording policy as indexing.
  */
-export type JobKind = 'names' | 'enhance' | 'chat' | 'readahead' | 'index' | 'folder'
+export type JobKind = 'names' | 'enhance' | 'chat' | 'live' | 'readahead' | 'index' | 'folder'
 /** A job gets a signal: aborted when a recording starts on a small Mac. It is then run again from the start later. */
 export type Job = (signal: AbortSignal) => Promise<void>
 
@@ -95,13 +95,13 @@ export function createQueue(o: {
   const disarmIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined } }
 
   /** a stopped job starts over later; a stopped read ahead is dropped (the next one reads what is new by then) */
-  const again = (e: Entry) => { if (e.cancelled || e.kind === 'readahead' || (e.meetingId && gone.has(e.meetingId))) e.resolve(); else waiting.unshift(e) }
+  const again = (e: Entry) => { if (e.cancelled || e.kind === 'readahead' || e.kind === 'live' || (e.meetingId && gone.has(e.meetingId))) e.resolve(); else waiting.unshift(e) }
 
   const pump = () => {
     watching()
     if (running) return
     // a question first (someone is waiting on it), reading ahead only once nothing else can run
-    let i = waiting.findIndex((e) => e.kind === 'chat' && allowed(e.kind))
+    let i = waiting.findIndex((e) => (e.kind === 'chat' || e.kind === 'live') && allowed(e.kind))
     if (i === -1) i = waiting.findIndex((e) => e.kind !== 'readahead' && e.kind !== 'index' && e.kind !== 'folder' && allowed(e.kind))
     if (i === -1) i = waiting.findIndex((e) => e.kind === 'readahead' && allowed(e.kind))
     if (i === -1) i = waiting.findIndex((e) => (e.kind === 'index' || e.kind === 'folder') && allowed(e.kind))
@@ -138,6 +138,7 @@ export function createQueue(o: {
       const done = new Promise<void>((yes, no) => { resolve = yes; reject = no })
       // Not while a small Mac records; deleted meetings never receive new work.
       if ((kind === 'readahead' && o.smallMac && o.recording()) || (meetingId && gone.has(meetingId))) { resolve(); return done }
+      if (kind === 'live' && !allowed(kind)) { resolve(); return done }
       if (kind === 'readahead') {
         for (const e of waiting.filter((x) => x.kind === 'readahead')) { waiting.splice(waiting.indexOf(e), 1); e.resolve() }
       } else if (kind === 'index') {
@@ -157,6 +158,14 @@ export function createQueue(o: {
       const { entry, abort } = running
       entry.cancelled = true; abort.abort()
       return entry.done.catch(() => {})
+    },
+    stopLive(meetingId: string) {
+      for (const e of waiting.filter(e => e.kind === 'live' && e.meetingId === meetingId)) {
+        waiting.splice(waiting.indexOf(e), 1)
+        e.resolve()
+      }
+      if (running?.entry.kind === 'live' && running.entry.meetingId === meetingId) running.abort.abort()
+      pump()
     },
     /** call when any recording starts or stops */
     recordingChanged() {

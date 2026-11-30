@@ -1,7 +1,7 @@
 import { app } from 'electron'
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, posix } from 'node:path'
+import { basename, dirname, posix } from 'node:path'
 
 type MacStatus = 'not-registered' | 'enabled' | 'requires-approval' | 'not-found'
 
@@ -27,12 +27,13 @@ export function pcLoginOnStart(wanted: boolean | undefined, on: boolean): 'regis
 
 /** Linux: the XDG autostart entry (GNOME, KDE and the rest read ~/.config/autostart) */
 export const autostartFile = (env: Record<string, string | undefined>, home: string): string =>
-  posix.join(env.XDG_CONFIG_HOME || posix.join(home, '.config'), 'autostart', 'yogurt.desktop')
+  posix.join(env.XDG_CONFIG_HOME || posix.join(home, '.config'), 'autostart',
+    `${basename(env.YOGURT_LINUX_LAUNCHER || 'yogurt')}.desktop`)
 
-/** The entry: the AppImage, quoted the Desktop Entry way (any path, spaces and % included), started hidden */
-export function autostartEntry(appImage: string): string {
-  const quoted = `"${appImage.replace(/(["`$\\])/g, '\\$1')}"`.replace(/\\/g, '\\\\').replace(/%/g, '%%')
-  return `[Desktop Entry]\nType=Application\nName=Yogurt\nExec=${quoted} --hidden\nX-GNOME-Autostart-enabled=true\n`
+/** The launcher path, quoted the Desktop Entry way (spaces and % included), is started hidden */
+export function autostartEntry(launcher: string, name = 'Yogurt'): string {
+  const quoted = `"${launcher.replace(/(["`$\\])/g, '\\$1')}"`.replace(/\\/g, '\\\\').replace(/%/g, '%%')
+  return `[Desktop Entry]\nType=Application\nName=${name}\nExec=${quoted} --hidden\nX-GNOME-Autostart-enabled=true\n`
 }
 
 /** on when the entry is there and not hidden (a desktop's startup settings may hide it instead of removing it) */
@@ -49,14 +50,15 @@ export function autostartPlan(wanted: boolean | undefined, existing: string | nu
 }
 
 const os = process.platform
-/** Only a real, installed Yogurt touches login items (a dev or test run would register Electron itself); on Linux only the AppImage */
-const real = () => app.isPackaged && (os === 'darwin' || os === 'win32' || (os === 'linux' && !!process.env.APPIMAGE))
+const linuxLauncher = process.env.YOGURT_LINUX_LAUNCHER || process.env.APPIMAGE
+/** Only a real, installed Yogurt touches login items (a dev or test run would register Electron itself). */
+const real = () => app.isPackaged && (os === 'darwin' || os === 'win32' || (os === 'linux' && !!linuxLauncher))
 
 const file = () => autostartFile(process.env, homedir())
 const readEntry = (): string | null => { try { return existsSync(file()) ? readFileSync(file(), 'utf8') : null } catch { return null } }
 function writeEntry() {
   mkdirSync(dirname(file()), { recursive: true })
-  writeFileSync(`${file()}.tmp`, autostartEntry(process.env.APPIMAGE!))
+  writeFileSync(`${file()}.tmp`, autostartEntry(linuxLauncher!, app.getName()))
   renameSync(`${file()}.tmp`, file())
 }
 
@@ -75,7 +77,7 @@ export function loginItemOn(saved: boolean | undefined): boolean {
 export function syncLoginItem(saved: boolean | undefined) {
   if (!real()) return
   if (os === 'linux') {
-    const act = autostartPlan(saved, readEntry(), autostartEntry(process.env.APPIMAGE!))
+    const act = autostartPlan(saved, readEntry(), autostartEntry(linuxLauncher!, app.getName()))
     if (act !== 'none') setLoginItem(act === 'write')
     return
   }

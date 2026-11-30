@@ -3,8 +3,11 @@ import { defineConfig } from 'electron-vite'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
 
+const define = { __BRIEFCUE_BUILD__: JSON.stringify(process.env.BRIEFCUE_BUILD === '1') }
+
 export default defineConfig({
   main: {
+    define,
     build: {
       // yauzl, yazl and zod are bundled in, so their licences go next to the bundle
       license: { fileName: 'LICENSES.txt' },
@@ -16,6 +19,7 @@ export default defineConfig({
     build: { rollupOptions: { input: { index: resolve('src/preload/index.ts') }, output: { format: 'cjs' } } },
   },
   renderer: {
+    define,
     root: 'src/renderer',
     // minified: every window loads this bundle, about 23% smaller (Eric's audit: 5.2 MB → 4.0 MB)
     build: { minify: 'esbuild', license: { fileName: 'LICENSES.txt' }, rollupOptions: { input: resolve('src/renderer/index.html') } },
@@ -27,7 +31,8 @@ export default defineConfig({
         name: 'yogurt-csp',
         apply: 'build',
         transformIndexHtml: (html: string) =>
-          html.replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob: yogurt-audio:" />`),
+          (process.env.BRIEFCUE_BUILD === '1' ? html.replace('<title>Yogurt</title>', '<title>Briefcue</title>') : html)
+            .replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob: yogurt-audio:" />`),
       },
     ],
   },

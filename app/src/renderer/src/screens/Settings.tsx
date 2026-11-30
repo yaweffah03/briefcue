@@ -7,6 +7,7 @@ import type { Access, AppVisibility, McpStatus, PermissionKind, PermissionStatus
 import { notesDownloadText, notesUpgradeSize } from '../notesSetup'
 import { permissionCopy } from '../permissionCopy'
 import { LOCALES, t } from '../../../shared/i18n'
+import { appName } from '../../../shared/brand'
 import { onMac, osWords } from '../keys'
 import { applyLanguage } from '../i18n'
 import { flushOpenNotes } from '../noteAutosave'
@@ -235,7 +236,7 @@ export function Settings({ revision = 0, focus }: { revision?: number; focus?: s
             }} />
             <div className="settings-row">
               <div className="settings-row-copy">
-                <label htmlFor="recording-credit" className="settings-label">{t('Add “{credit}”', { credit: t('Recorded with {app}', { app: 'Yogurt' }) })}</label>
+                <label htmlFor="recording-credit" className="settings-label">{t('Add “{credit}”', { credit: t('Recorded with {app}', { app: appName }) })}</label>
                 <p id="recording-credit-description" className="settings-description">{t('On copied summaries and saved Markdown files.')}</p>
               </div>
               <button id="recording-credit" role="switch" aria-checked={prefs?.includeRecordingCredit ?? true} aria-describedby="recording-credit-description"

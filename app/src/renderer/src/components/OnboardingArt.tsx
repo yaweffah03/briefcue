@@ -2,6 +2,7 @@ import { AudioLines, CalendarDays, Mic, PhoneOff, Plus, Video, X } from './Icons
 import type { PermissionKind } from '../../../shared/types'
 import { AppIcon, Logo } from './Logo'
 import { t } from '../../../shared/i18n'
+import { appName } from '../../../shared/brand'
 import { RecordingPill } from './RecordingPill'
 import ninaPhoto from '../assets/onboarding/nina.webp'
 import lincolnPhoto from '../assets/onboarding/lincoln.webp'
@@ -143,7 +144,7 @@ export function SettingsWindowArt({ pane, section }: { pane: string; section?: s
           <div className="ob-settings-row ob-settings-other"><span className="ob-app-icon" /><span className="ob-app-name" /><span className="ob-switch" /></div>
           <div className="ob-settings-row ob-settings-yogurt">
             <span className="ob-app-icon ob-app-yogurt"><Logo size={12} className="text-[#fff]" /></span>
-            <span className="ob-settings-app">Yogurt</span>
+            <span className="ob-settings-app">{appName}</span>
             <span className="ob-switch ob-switch-on" />
           </div>
           <div className="ob-settings-tools"><Plus size={11} /><span className="ob-settings-minus" /></div>

@@ -37,6 +37,22 @@ it('uses the bundle and signing requirement, excluding the install path', () => 
   expect(notificationIdentity('designated => identifier "so.yogurt.app"')).toBeNull()
 })
 
+it('registers a locally signed build and asks again when its code hash changes', async () => {
+  const { path, permission } = rig()
+  const requirement = 'designated => cdhash H"9742337a3bff4c73c3379a663e9451f63f3b7c11"'
+  native.requirement = `# ${requirement}\n`
+  expect(await permission.status()).toBe('unknown')
+  const request = permission.request()
+  await vi.waitFor(() => expect(notices).toHaveLength(1))
+  notices[0].emit('show')
+  expect(await request).toBe('asked')
+  expect(loadSettings(path).notificationsAskedFor).toEqual([requirement])
+  expect(await createNotificationPermission(path).status()).toBe('asked')
+  native.requirement = native.requirement.replace('9742', '8742')
+  expect(await createNotificationPermission(path).status()).toBe('unknown')
+  expect(notificationIdentity('# designated => cdhash H"000"')).toBeNull()
+})
+
 it('ignores a migrated legacy flag and records only a confirmed post for this identity', async () => {
   const { path, permission } = rig()
   saveSettings(path, { notificationsAsked: true, notificationsAskedFor: [review], myName: 'Test' })

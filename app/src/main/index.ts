@@ -1,3 +1,5 @@
+import { createCalendarAlerts } from './calendarAlerts'
+import { hookLiveBrief } from './liveBriefIpc'
 import { importPhoneRecording } from './companion/phoneImport'
 import { loadWindowState, placeWindow, saveWindowState } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
@@ -97,13 +99,14 @@ import { hookCompanion } from './companion/ipc'
 import { companionWanted } from './companion/gate'
 import { copyFile, mkdir, rename } from 'node:fs/promises'
 import type { NoteSaveResult, StartResult } from '../shared/types'
+import { appName, briefcueBuild } from '../shared/brand'
 
 // the transcript's player streams each meeting's audio from here; seeking needs stream support (before ready)
 protocol.registerSchemesAsPrivileged([{ scheme: AUDIO_SCHEME, privileges: { standard: true, secure: true, stream: true } }])
 
-app.setName('Yogurt')
+app.setName(appName)
 // Windows shows notifications only for an app with this id (the installer's shortcut carries the same one, electron-builder appId)
-if (process.platform === 'win32') app.setAppUserModelId('so.yogurt.app')
+if (process.platform === 'win32') app.setAppUserModelId(briefcueBuild ? 'so.yogurt.meeting-copilot' : 'so.yogurt.app')
 app.setPath('userData', userDataDir())
 // before anything goes online: a company's own HTTPS certificate, installed in the system, is trusted too (#115)
 const systemCerts = trustSystemCertificates()
@@ -160,7 +163,7 @@ function createWindow() {
   const place = placeWindow(remember ? loadWindowState(stateFile) : null, screen.getAllDisplays().map((d) => d.workArea), { width: 1100, height: 760, minWidth: 720, minHeight: 520 })
   win = new BrowserWindow({
     x: place.x, y: place.y, width: place.width, height: place.height, minWidth: 720, minHeight: 520,
-    title: 'Yogurt',
+    title: appName,
     ...windowChrome(process.platform, nativeTheme.shouldUseDarkColors),
     show: false,
     // hidden pages would otherwise pause timers and animations
@@ -608,7 +611,7 @@ app.whenReady().then(() => {
       if (activeMeeting()) return false
       if (isFake()) { relaunched++; return true }
       stripAppImageEnv()
-      app.relaunch(relaunchOptions(process.platform, app.isPackaged, process.execPath, process.env.APPIMAGE)); app.quit()
+      app.relaunch(relaunchOptions(process.platform, app.isPackaged, process.execPath, process.env.YOGURT_LINUX_LAUNCHER || process.env.APPIMAGE)); app.quit()
       return true
     },
     slowStartMs: isFake() ? Number(process.env.YOGURT_FAKE_BOOT_MS ?? 0) : 0,
@@ -633,6 +636,31 @@ app.whenReady().then(() => {
   initMeetings(store)
   // the person's own names, never given to the other side: the one in Settings and the Mac's
   const settingsFile = join(userDataDir(), 'settings.json')
+  const calendarNotices = new Set<Notification>()
+  const checkCalendarAlerts = createCalendarAlerts({
+    now: Date.now,
+    enabled: () => !isFake() && !BACKGROUND && Notification.isSupported() && loadSettings(settingsFile).calendarAlerts === true,
+    read: upcoming,
+    show: event => {
+      const time = new Intl.DateTimeFormat(localeOf(loadSettings(settingsFile), systemLocale()), { timeStyle: 'short' }).format(event.start)
+      const notice = new Notification({ title: 'Meeting starts soon', body: `${event.title || t('Meeting')} · ${time}` })
+      calendarNotices.add(notice)
+      const release = () => { calendarNotices.delete(notice) }
+      notice.once('failed', release)
+      notice.once('close', release)
+      notice.once('click', () => {
+        release()
+        try { goTo(`/note/${prepareMeeting(event).id}`) } catch (error) { console.warn('Could not open the upcoming meeting', error) }
+      })
+      notice.show()
+      setTimeout(release, Math.max(0, event.start - Date.now()) + 60_000).unref()
+    },
+  })
+  const alertTick = () => { void checkCalendarAlerts().catch(error => console.warn('Calendar alerts unavailable', error)) }
+  const alertTimer = setInterval(alertTick, 30_000)
+  alertTimer.unref()
+  app.once('will-quit', () => { clearInterval(alertTimer) })
+  alertTick()
   setCalendarSelection(() => loadSettings(settingsFile))
   setCalendarOwnEmail(email => {
     try { if (store.rememberOwnEmail(email)) win?.webContents.send('meetings:changed') }
@@ -716,6 +744,12 @@ app.whenReady().then(() => {
   // the embedding model (meaning search across meetings) runs in the same worker and is let go with the notes model
   const embedder = createEmbedder({ engine, modelPath: () => setup.installed()?.embed, id: bundledCatalog.embedding.id, dims: bundledCatalog.embedding.dims })
   const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: () => { void model.unload().catch(e => console.error('letting the notes model go failed', e)); void embedder.unload() }, modelReady: () => !!setup.notesPath() })
+  hookLiveBrief({
+    window: () => win, store, queue, model,
+    active: id => activeMeeting()?.id === id,
+    mayDraft: () => !smallMac && !!setup.notesPath(),
+  })
+  onMeetingStop(m => queue.stopLive(m.id))
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {
     await model.unload()
     remove()
@@ -743,6 +777,7 @@ app.whenReady().then(() => {
     ...(automatic ? { keep: endedAt => keepsRecording(loadSettings(settingsFile), endedAt) } : {}),
   })
   const notes = hookNotes({
+    briefAnswers: id => store.briefAnswers(id),
     summarized: id => { folderSuggestions.schedule(id); void removeRecording(id, true) },
     // Windows and Linux: a note waiting while the model loads says so (a Mac shows what it always did)
     showLoading: platform !== 'darwin',
@@ -1206,7 +1241,7 @@ app.whenReady().then(() => {
   const calendarList = async () => {
     const list = await calendars(), settings = loadSettings(settingsFile), hidden = settings.hiddenCalendarIds ?? []
     const linkIds = new Set(calendarLinks?.list().map((l) => l.id) ?? [])
-    return { status: calendarStatus(), systemStatus: systemCalendarStatus(), hideEventsWithoutCallLink: settings.hideEventsWithoutCallLink === true,
+    return { status: calendarStatus(), systemStatus: systemCalendarStatus(), hideEventsWithoutCallLink: settings.hideEventsWithoutCallLink === true, alerts: settings.calendarAlerts === true,
       calendars: list.map((c) => ({ ...c, enabled: !hidden.includes(c.id), ...(linkIds.has(c.id) ? { link: true } : {}) })) }
   }
   ipcMain.handle('calendar:list', calendarList)
@@ -1218,6 +1253,12 @@ app.whenReady().then(() => {
     updateSettings(settingsFile, { hiddenCalendarIds: [...hidden] })
     refreshCalendarConsumers()
     win?.webContents.send('calendar:changed')
+    return true
+  })
+  ipcMain.handle('calendar:set-alerts', (event, enabled: unknown) => {
+    if (event.sender !== win?.webContents || typeof enabled !== 'boolean') return false
+    updateSettings(settingsFile, { calendarAlerts: enabled || undefined })
+    alertTick()
     return true
   })
   ipcMain.handle('calendar:set-hide-without-link', (_e, hide: unknown) => {

@@ -6,6 +6,7 @@ import { transcriptSpeaker } from './transcript'
  */
 import { language, t } from './i18n'
 import { projectWebsite } from './project'
+import { appName, briefcueBuild } from './brand'
 import { docToMd, escapeText, mdToDoc, type PMNode } from './markdown'
 import { clock, turns } from './transcript'
 import type { Meeting, NoteStatus, Segment } from './types'
@@ -97,6 +98,10 @@ export function toClipboard(md: string, includeCredit = false): { text: string; 
   const doc = mdToDoc(md)
   const text = docText(doc), html = docHtml(doc)
   if (!includeCredit || !text.trim()) return { text, html }
+  if (briefcueBuild) return {
+    text: `${text}\n\n${recordedWith(appName)}`,
+    html: `${html}<p style="margin:1em 0 0;color:#767676"><small>${recordedWith(appName)}</small></p>`,
+  }
   const link = `<a href="${projectWebsite}" style="color:inherit">Yogurt</a>`
   return {
     text: `${text}\n\n${recordedWith('Yogurt')} · ${siteName}`,
@@ -138,7 +143,8 @@ export function toMarkdownFile(meeting: Meeting, notes: string, segments: Segmen
   const when = new Date(meeting.startedAt).toLocaleString(language(), { dateStyle: 'long', timeStyle: 'short' })
   const title = meeting.title.replace(/\s+/g, ' ').trim()
   // a small credit on the date line: whoever the file is shared with can find the app
-  const dateLine = includeCredit ? `${when} · ${recordedWith(`[Yogurt](${projectWebsite})`)}` : when
+  const credit = briefcueBuild ? appName : `[Yogurt](${projectWebsite})`
+  const dateLine = includeCredit ? `${when} · ${recordedWith(credit)}` : when
   const head = [`# ${escapeText(title)}`, '', dateLine]
   const people = meeting.attendees.map((a) => a.name.trim()).filter(Boolean)
   if (people.length) head.push('', t('With: {names}', { names: people.join(', ') }))

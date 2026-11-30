@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Check, Share, Copy } from './Icons'
 import { t } from '../../../shared/i18n'
 import { projectRepository, projectWebsite } from '../../../shared/project'
+import { briefcueBuild } from '../../../shared/brand'
 import githubBlack from '../assets/github-black.svg?no-inline'
 import githubWhite from '../assets/github-white.svg?no-inline'
 import { onMac } from '../keys'
@@ -40,6 +41,15 @@ export function AboutYogurt() {
   }
 
   const message = error === 'copy' ? t("Yogurt couldn't copy.") : error === 'share' ? t("Yogurt couldn't open the share menu.") : ''
+  if (briefcueBuild) return <section aria-labelledby="about-yogurt">
+    <h2 id="about-yogurt" className="settings-section-heading">{t('About Yogurt')}</h2>
+    <div className="settings-group settings-backup">
+      <p className="settings-label">Briefcue is based on Yogurt by Frigade.</p>
+      <div className="settings-backup-actions">
+        <a className="workspace-button" href={projectRepository} target="_blank" rel="noopener noreferrer">{t('View on GitHub')}</a>
+      </div>
+    </div>
+  </section>
   return <section aria-labelledby="about-yogurt">
     <h2 id="about-yogurt" className="settings-section-heading">{t('About Yogurt')}</h2>
     <div className="settings-group settings-backup">

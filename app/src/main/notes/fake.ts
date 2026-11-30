@@ -18,6 +18,11 @@ export class FakeEngine implements Engine {
       const named = data.folders.find((f: { name: string }) => data.meeting.title.toLowerCase().includes(f.name.toLowerCase()))
       return this.stream(JSON.stringify({ folder: named?.name ?? null, confidence: named ? 0.95 : 0.2 }), onToken, signal)
     }
+    if (prompt.startsWith('Answer a live meeting question')) {
+      const data = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
+      const source = data.excerpts[0]
+      return this.stream(source ? `${source.text} [${source.id}]` : 'UNKNOWN', onToken, signal)
+    }
     // a question across meetings: like a small model, the first two meetings found with every part of each cited
     if (prompt.includes('</meetings>')) {
       const meetings: Array<{ title: string; ns: number[] }> = []

@@ -1,14 +1,17 @@
 import { execFile } from 'node:child_process'
 import { dirname, resolve } from 'node:path'
 import { Notification } from 'electron'
+import { appName } from '../shared/brand'
 import { t } from '../shared/i18n'
 import type { Access } from './permissions'
 import { loadSettings, updateSettings } from './settings'
 
-/** A designated requirement includes the bundle ID and signer, but no install path or build version. */
+/** Identify signed releases by their requirement and ad-hoc builds by their exact code hash. */
 export function notificationIdentity(output: string): string | null {
   const requirement = output.match(/^designated => .+$/m)?.[0].trim()
-  return requirement && /identifier "[^"]+"/.test(requirement) && /certificate |anchor |cdhash /.test(requirement) ? requirement : null
+  if (requirement && /identifier "[^"]+"/.test(requirement) && /certificate |anchor |cdhash /.test(requirement)) return requirement
+  // codesign prints the implicit requirement of an ad-hoc build as a comment.
+  return output.match(/^(?:# )?(designated => cdhash H"[0-9a-f]{40}")\r?$/im)?.[1] ?? null
 }
 
 /** Remember a successful post for this signed app, never a migrated profile's unscoped flag. */
@@ -37,7 +40,7 @@ export function createNotificationPermission(settingsPath: string) {
     if (askedFor().includes(key)) return 'asked'
     if (!Notification.isSupported()) return 'unknown'
     return new Promise<Access>((done) => {
-      const notice = new Notification({ title: 'Yogurt', body: t("You'll see a note here when a call starts."), silent: true })
+      const notice = new Notification({ title: appName, body: t("You'll see a note here when a call starts."), silent: true })
       const finish = (access: Access) => {
         clearTimeout(timeout)
         notice.removeAllListeners()

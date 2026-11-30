@@ -1,3 +1,4 @@
+import type { BriefDraft, SavedBriefAnswer } from '../shared/liveBrief'
 import type { TranscriptionState } from '../shared/transcription'
 import { eventIds, type CalEvent } from './calendar'
 import { matchSearchPeople, searchPersonKey, uniqueSearchPeople } from '../shared/searchPeople'
@@ -271,6 +272,18 @@ export class Store {
     if (!meetingCols.includes('transcription_state')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_state TEXT')
     if (!meetingCols.includes('transcription_was_pending')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_was_pending INTEGER NOT NULL DEFAULT 0')
     if (!meetingCols.includes('transcription_again')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_again INTEGER NOT NULL DEFAULT 0')
+    this.db.exec(`CREATE TABLE IF NOT EXISTS live_briefs (
+      meeting_id TEXT PRIMARY KEY REFERENCES meetings(id) ON DELETE CASCADE,
+      name TEXT, text TEXT, zone TEXT)`)
+    this.db.exec(`CREATE TABLE IF NOT EXISTS live_brief_answers (
+      id INTEGER PRIMARY KEY,
+      meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
+      name TEXT NOT NULL,
+      question TEXT NOT NULL,
+      question_key TEXT NOT NULL,
+      sources TEXT NOT NULL,
+      draft TEXT,
+      UNIQUE(meeting_id, name, question_key, sources))`)
     this.db.exec('CREATE TABLE IF NOT EXISTS transcription_drafts (meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE, payload TEXT NOT NULL)')
     if (!meetingCols.includes('transcription_pending')) this.db.exec('ALTER TABLE meetings ADD COLUMN transcription_pending INTEGER NOT NULL DEFAULT 0')
     if (!meetingCols.includes('duration_ms')) this.db.exec('ALTER TABLE meetings ADD COLUMN duration_ms INTEGER')
@@ -528,6 +541,43 @@ export class Store {
       this.db.exec('COMMIT')
     } catch (e) { this.db.exec('ROLLBACK'); throw e }
   }
+  liveBrief(id: string): { name: string | null; text: string | null; zone: string | null } | undefined {
+    return this.db.prepare('SELECT name, text, zone FROM live_briefs WHERE meeting_id = ?').get(id) as
+      { name: string | null; text: string | null; zone: string | null } | undefined
+  }
+
+  setBriefDocument(id: string, name: string | null, text: string | null) {
+    this.db.prepare(`INSERT INTO live_briefs (meeting_id, name, text) VALUES (?, ?, ?)
+      ON CONFLICT(meeting_id) DO UPDATE SET name = excluded.name, text = excluded.text`).run(id, name, text)
+  }
+
+  setBriefZone(id: string, zone: string | null) {
+    this.db.prepare(`INSERT INTO live_briefs (meeting_id, zone) VALUES (?, ?)
+      ON CONFLICT(meeting_id) DO UPDATE SET zone = excluded.zone`).run(id, zone)
+  }
+
+  saveBriefAnswer(meetingId: string, answer: Pick<SavedBriefAnswer, 'name' | 'question' | 'sources'>): number {
+    const questionKey = answer.question.normalize('NFKC').toLowerCase().replace(/[.!?。！？]+$/u, '').replace(/\s+/gu, ' ').trim()
+    const sources = JSON.stringify(answer.sources)
+    this.db.prepare(`INSERT INTO live_brief_answers (meeting_id, name, question, question_key, sources) VALUES (?, ?, ?, ?, ?)
+      ON CONFLICT(meeting_id, name, question_key, sources) DO NOTHING`).run(meetingId, answer.name, answer.question, questionKey, sources)
+    return Number(this.db.prepare(`SELECT id FROM live_brief_answers
+      WHERE meeting_id = ? AND name = ? AND question_key = ? AND sources = ?`).get(meetingId, answer.name, questionKey, sources)!.id)
+  }
+
+  briefAnswers(meetingId: string, answerId?: number): SavedBriefAnswer[] {
+    const sql = 'SELECT id, name, question, sources, draft FROM live_brief_answers WHERE meeting_id = ?'
+    const rows = answerId == null ? this.db.prepare(sql + ' ORDER BY id').all(meetingId)
+      : this.db.prepare(sql + ' AND id = ?').all(meetingId, answerId)
+    return rows.map(row => ({ id: Number(row.id), name: String(row.name), question: String(row.question),
+      sources: JSON.parse(String(row.sources)), draft: row.draft == null ? null : JSON.parse(String(row.draft)) }))
+  }
+
+  setBriefAnswerDraft(meetingId: string, answerId: number, draft: BriefDraft) {
+    this.db.prepare('UPDATE live_brief_answers SET draft = ? WHERE meeting_id = ? AND id = ?')
+      .run(JSON.stringify(draft), meetingId, answerId)
+  }
+
   /** the meeting's lines in order; hidden echo lines left out unless asked for */
   /** last: only the latest lines (the recorder's hover reads a recent tail, however long the meeting runs) */
   segments(meetingId: string, o: { hidden?: boolean; last?: number } = {}): Segment[] {

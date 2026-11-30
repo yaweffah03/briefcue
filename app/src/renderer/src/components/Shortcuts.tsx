@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { Search, X } from './Icons'
 import { t } from '../../../shared/i18n'
+import { appName } from '../../../shared/brand'
 import { Modal, ModalClose } from './Modal'
 import { keys, onMac } from '../keys'
 
@@ -21,7 +22,7 @@ export function Shortcuts({ onClose }: { onClose(): void }) {
     [t('Transcript'), [[t('Navigate'), '↑ ↓ ↖ ↘'], [t('Play'), '↵ / ␣']]],
     [t('Edit'), pc([[t('Undo'), '⌘Z'], [t('Redo'), '⇧⌘Z'], [t('Cut'), '⌘X'], [t('Copy'), '⌘C'], [t('Paste'), '⌘V'], [t('Paste and Match Style'), '⌥⇧⌘V'], [t('Select All'), '⌘A'], [t('Bold'), '⌘B'], [t('Italic'), '⌘I'], [t('Text formatting'), '⌥F10']])],
     // Hide is the Mac's own
-    [t('Window'), pc([[t('Close Window'), '⌘W'], [t('Minimize'), '⌘M'], ...(onMac() ? [[t('Hide {app}', { app: 'Yogurt' }), '⌘H'], [t('Hide Others'), '⌥⌘H']] as const : []), [t('Quit {app}', { app: 'Yogurt' }), '⌘Q']])],
+    [t('Window'), pc([[t('Close Window'), '⌘W'], [t('Minimize'), '⌘M'], ...(onMac() ? [[t('Hide {app}', { app: appName }), '⌘H'], [t('Hide Others'), '⌥⌘H']] as const : []), [t('Quit {app}', { app: appName }), '⌘Q']])],
     [t('View'), pc([[t('Toggle Sidebar'), '⌃⌘S'], ...(window.yogurt.capabilities.calendar ? [[t('Agenda'), '⌃⌘A']] as const : []), [t('Actual Size'), '⌘0'], [t('Zoom In'), '⌘+'], [t('Zoom Out'), '⌘−'], [t('Toggle Full Screen'), '⌃⌘F']])],
   ] as const
   const words = query.trim().toLocaleLowerCase().split(/\s+/)

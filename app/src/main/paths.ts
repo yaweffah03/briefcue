@@ -1,10 +1,20 @@
 // a default import, so plain Node (local recording checks) can load this file too
 import electron from 'electron'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
+import { briefcueBuild } from '../shared/brand'
 
-/** One profile folder however Yogurt is started (dev, packaged): ~/Library/Application Support/Yogurt. YOGURT_USER_DATA uses a separate one (tests) */
-export const userDataDir = (): string => process.env.YOGURT_USER_DATA ?? join(electron.app.getPath('appData'), 'Yogurt')
+/** Keep an existing Copilot library in place. Fresh Briefcue installs use their own local directory. */
+function briefcueProfile(appData: string): string {
+  const current = join(appData, 'Briefcue')
+  if (process.platform === 'win32') return current
+  const legacy = join(appData, 'Yogurt Meeting Copilot')
+  return !existsSync(join(current, 'yogurt.db')) && existsSync(join(legacy, 'yogurt.db')) ? legacy : current
+}
+
+let defaultProfile: string | undefined
+export const userDataDir = (): string => process.env.YOGURT_USER_DATA ?? (defaultProfile ??= briefcueBuild
+  ? briefcueProfile(electron.app.getPath('appData')) : join(electron.app.getPath('appData'), 'Yogurt'))
 
 /**
  * Where the downloaded models live (5 to 12 GB): YOGURT_MODELS_DIR, else the folder the Windows installer asked for

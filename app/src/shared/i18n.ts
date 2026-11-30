@@ -1,3 +1,5 @@
+import { appName, briefcueBuild } from './brand'
+
 /**
  * The interface in the user's language. English text is the key: t('New conversation') looks it up in the
  * language's table and falls back to the English. Tables live in shared/locales/<id>.json; en.json
@@ -75,6 +77,10 @@ export function translate(source: Record<string, Table>, lang: string, text: str
   if (typeof entry !== 'string') {
     const n = typeof vars?.count === 'number' ? vars.count : 0
     entry = entry[new Intl.PluralRules(lang).select(n)] ?? entry.other ?? text
+  }
+  // The instructions for the separately installed iPhone app keep its original name.
+  if (briefcueBuild && text.includes('Yogurt') && text !== 'Open Yogurt on your iPhone and type this code' && text !== 'Yogurt on your iPhone') {
+    entry = entry.replaceAll('Yogurt', appName)
   }
   if (!vars) return entry
   return entry.replace(/\{(\w+)\}/g, (all, k: string) => {

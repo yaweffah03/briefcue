@@ -32,6 +32,7 @@ describe('what the helper opens when Yogurt is closed', () => {
     expect(launchCommand('linux', true, '/tmp/.mount_Yogurt1/yogurt', { APPIMAGE: '/home/sam/Apps/Yogurt.AppImage' })).toBe('/home/sam/Apps/Yogurt.AppImage')
     // not from an AppImage: the mount path would be gone next time
     expect(launchCommand('linux', true, '/opt/Yogurt/yogurt', {})).toBeUndefined()
+    expect(launchCommand('linux', true, '/opt/yogurt-meeting-copilot/yogurt-bin', { YOGURT_LINUX_LAUNCHER: '/usr/bin/yogurt-meeting-copilot' })).toBe('/usr/bin/yogurt-meeting-copilot')
   })
   it('is nothing for a dev or test run (that would start a bare Electron)', () => {
     expect(launchCommand('win32', false, 'C:\\dev\\electron.exe', {})).toBeUndefined()

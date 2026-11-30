@@ -4,6 +4,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import { exportBackup, importBackup } from './backup'
 import { isFake } from './paths'
 import { t } from '../shared/i18n'
+import { appName } from '../shared/brand'
 
 const pad = (n: number) => String(n).padStart(2, '0')
 const today = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`
@@ -22,7 +23,7 @@ export function hookBackup(d: { db: DatabaseSync; meetingsDir: string; window: (
       if (unsaved) return { ok: false, error: 'unsaved', meetingId: unsaved }
       let path = fakePath()
       if (!path) {
-        const opts = { title: t('Export backup'), defaultPath: join(app.getPath('documents'), `Yogurt backup ${today()}.zip`), filters: [{ name: 'Zip', extensions: ['zip'] }] }
+        const opts = { title: t('Export backup'), defaultPath: join(app.getPath('documents'), `${appName} backup ${today()}.zip`), filters: [{ name: 'Zip', extensions: ['zip'] }] }
         const win = d.window()
         const r = win ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts)
         if (r.canceled || !r.filePath) return { ok: false, error: 'cancelled' }

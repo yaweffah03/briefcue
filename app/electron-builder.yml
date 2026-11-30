@@ -19,6 +19,12 @@ directories:
 files:
   - out/**
   - package.json
+  # the PDF reader (src/main/briefFiles.ts) reads text only: its two Node files, not the viewer, renderer or canvas
+  - "!**/node_modules/@napi-rs/**"
+  - "!**/node_modules/pdfjs-dist/{build,web,image_decoders,standard_fonts,cmaps,wasm,iccs,types}/**"
+  - "!**/node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+  - "!**/node_modules/pdfjs-dist/legacy/build/*.{map,d.mts}"
+  - "!**/node_modules/pdfjs-dist/legacy/build/{pdf.min,pdf.worker.min,pdf.sandbox*,pdf.renderer*}.mjs"
 extraResources:
   # the helpers (scripts/native.mjs): on a Mac native.sh's calendar, call detection and names in calls, recording,
   # speech to text; on Windows and Linux the Rust recorder, system helper and AI apps relay, and whisper-server
@@ -59,6 +65,12 @@ mac:
     # this Mac build only needs the Apple Silicon engine binaries
     - "!**/node_modules/@node-llama-cpp/{linux,win,mac-x64}*/**"
     - "!**/node_modules/node-llama-cpp/bins/{linux,win,mac-x64}*/**"
+    # the PDF reader (src/main/briefFiles.ts) reads text only: its two Node files, not the viewer, renderer or canvas
+    - "!**/node_modules/@napi-rs/**"
+    - "!**/node_modules/pdfjs-dist/{build,web,image_decoders,standard_fonts,cmaps,wasm,iccs,types}/**"
+    - "!**/node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+    - "!**/node_modules/pdfjs-dist/legacy/build/*.{map,d.mts}"
+    - "!**/node_modules/pdfjs-dist/legacy/build/{pdf.min,pdf.worker.min,pdf.sandbox*,pdf.renderer*}.mjs"
   artifactName: Yogurt-mac-${arch}.${ext}
   target:
     - target: dmg
@@ -99,6 +111,12 @@ win:
     # this Windows build only needs the x64 Windows engine binaries
     - "!**/node_modules/@node-llama-cpp/{linux,mac,win-arm64}*/**"
     - "!**/node_modules/node-llama-cpp/bins/{linux,mac,win-arm64}*/**"
+    # the PDF reader (src/main/briefFiles.ts) reads text only: its two Node files, not the viewer, renderer or canvas
+    - "!**/node_modules/@napi-rs/**"
+    - "!**/node_modules/pdfjs-dist/{build,web,image_decoders,standard_fonts,cmaps,wasm,iccs,types}/**"
+    - "!**/node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+    - "!**/node_modules/pdfjs-dist/legacy/build/*.{map,d.mts}"
+    - "!**/node_modules/pdfjs-dist/legacy/build/{pdf.min,pdf.worker.min,pdf.sandbox*,pdf.renderer*}.mjs"
   # added to the extra resources above (unlike files, these merge): the word list for lowercase respelling (scripts/native.mjs; a Mac has its own)
   extraResources:
     - { from: resources/dict, to: dict }
@@ -132,6 +150,12 @@ linux:
     # this Linux build only needs the x64 Linux engine binaries
     - "!**/node_modules/@node-llama-cpp/{mac,win,linux-arm,linux-riscv}*/**"
     - "!**/node_modules/node-llama-cpp/bins/{mac,win,linux-arm,linux-riscv}*/**"
+    # the PDF reader (src/main/briefFiles.ts) reads text only: its two Node files, not the viewer, renderer or canvas
+    - "!**/node_modules/@napi-rs/**"
+    - "!**/node_modules/pdfjs-dist/{build,web,image_decoders,standard_fonts,cmaps,wasm,iccs,types}/**"
+    - "!**/node_modules/pdfjs-dist/legacy/{web,image_decoders}/**"
+    - "!**/node_modules/pdfjs-dist/legacy/build/*.{map,d.mts}"
+    - "!**/node_modules/pdfjs-dist/legacy/build/{pdf.min,pdf.worker.min,pdf.sandbox*,pdf.renderer*}.mjs"
   # the default comes from the package name, which isn't a good file name
   executableName: yogurt
   # added to the extra resources above (unlike files, these merge): the word list for lowercase respelling (scripts/native.mjs; a Mac has its own)

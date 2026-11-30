@@ -113,10 +113,23 @@ export function pdfLinesText(pages: PdfItem[][]): string {
   return paragraphs.join('\n\n')
 }
 
+/**
+ * The installer leaves out the reader's canvas package (electron-builder.yml): it only draws pages, and text needs no
+ * drawing. Loading, the reader says once that it is missing and drawing "may be broken"; those lines alone are let go.
+ */
+const CANVAS_MISSING = /^Warning: (?:Cannot load "@napi-rs\/canvas"|Cannot polyfill `(?:DOMMatrix|Path2D)`)/u
+let pdfjsLoading: Promise<typeof import('pdfjs-dist/legacy/build/pdf.mjs')> | undefined
+const loadPdfjs = () => pdfjsLoading ??= (async () => {
+  const warn = console.warn
+  console.warn = (...args: unknown[]) => { if (!(typeof args[0] === 'string' && CANVAS_MISSING.test(args[0]))) warn(...args) }
+  try { return await import('pdfjs-dist/legacy/build/pdf.mjs') } finally { console.warn = warn }
+})()
+
 async function readPdf(buffer: Buffer): Promise<BriefFileResult> {
   // Mozilla's PDF reader, in this process: nothing leaves the computer, no script in the file runs
-  const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs')
-  const task = pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: false, disableFontFace: true, enableXfa: false, stopAtErrors: false })
+  const pdfjs = await loadPdfjs()
+  // errors only: odd fonts and the like in a PDF are not the log's business
+  const task = pdfjs.getDocument({ data: new Uint8Array(buffer), useSystemFonts: false, disableFontFace: true, enableXfa: false, stopAtErrors: false, verbosity: pdfjs.VerbosityLevel.ERRORS })
   try {
     const doc = await task.promise
     const pages: PdfItem[][] = []

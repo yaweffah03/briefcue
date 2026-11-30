@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { MAX_BRIEF_QUESTION, sourceParts, type BriefSettings, type BriefUpload, type BriefUploadResult, type CopilotState } from '../../../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, sourceLabel, sourceParts, type BriefSettings, type BriefUpload, type BriefUploadResult, type CopilotSources, type CopilotState } from '../../../shared/liveBrief'
 import { language, t } from '../../../shared/i18n'
 
 const zones = [...new Set(['Africa/Accra', 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort()
@@ -58,10 +58,12 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
     if (!text || !recording || paused || busy) return
     setError('')
     try {
-      if (!await window.yogurt.liveBrief.ask(id, text) && !settings?.docs.length) setError('Start recording and add a document to ask a live question.')
+      if (!await window.yogurt.liveBrief.ask(id, text) && !settings?.docs.length && !sources.transcript && !sources.meetings) setError('Add a document, or let the copilot use this meeting or past meetings, to ask a question.')
     } catch { setError('Could not look up the documents. Try again.') }
   }
   const setAuto = (on: boolean) => { void window.yogurt.liveBrief.setAuto(id, on) }
+  const sources: CopilotSources = copilot?.sources ?? { transcript: true, meetings: true }
+  const setSources = (change: Partial<CopilotSources>) => { void window.yogurt.liveBrief.setSources(id, { ...sources, ...change }) }
 
   const addDocuments = async () => {
     setBusy(true); setError('')
@@ -123,10 +125,15 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
           <button className="workspace-button" type="button" disabled={busy} aria-label={`Remove ${doc.name}`} onClick={() => void removeDocument(doc.id)}>{'Remove'}</button>
         </li>)}
       </ul>}
-      {recording && docs.length > 0 && <>
+      <fieldset className="live-brief-sources">
+        <legend>{'Also answer from'}</legend>
+        <label><input type="checkbox" checked={sources.transcript} onChange={event => setSources({ transcript: event.currentTarget.checked })} />{'This meeting so far'}</label>
+        <label><input type="checkbox" checked={sources.meetings} onChange={event => setSources({ meetings: event.currentTarget.checked })} />{'Past meetings'}</label>
+      </fieldset>
+      {recording && <>
         <label className="live-brief-auto"><input type="checkbox" checked={auto} onChange={event => setAuto(event.currentTarget.checked)} />{'Answer detected questions'}</label>
         <form className="live-brief-query" onSubmit={event => { event.preventDefault(); void ask(question); setQuestion('') }}>
-          <input aria-label={'Ask the documents'} placeholder={'Ask the documents…'} maxLength={MAX_BRIEF_QUESTION}
+          <input aria-label={'Ask the copilot'} placeholder={'Ask about the documents or what was said…'} maxLength={MAX_BRIEF_QUESTION}
             value={question} onChange={event => setQuestion(event.currentTarget.value)} />
           <button type="submit" className="workspace-button" disabled={!question.trim() || busy}>{t('Ask')}</button>
           <button type="button" className="workspace-button" disabled={!detected || busy} onClick={() => void ask(detected)}>{'Answer latest question'}</button>
@@ -140,10 +147,10 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
         {result.sources.length ? result.sources.map((source, i) => {
           const { heading, text } = sourceParts(source)
           return <details key={source.id} open={i === 0 || result.draft?.citations.includes(source.id)}>
-            <summary>{source.doc ?? result.name} [{source.id}]{heading && <> · <span className="live-brief-heading">{heading}</span></>}</summary>
+            <summary>{sourceLabel(source, result.name, language())} [{source.id}]{heading && <> · <span className="live-brief-heading">{heading}</span></>}</summary>
             <blockquote>{text}</blockquote>
           </details>
-        }) : <p>{'No matching passage in the documents.'}</p>}
+        }) : <p>{'Nothing found for this question.'}</p>}
       </div>}
     </div>
   </section>

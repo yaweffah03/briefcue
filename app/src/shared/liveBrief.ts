@@ -3,7 +3,21 @@ export type BriefSettings = { docs: BriefDocument[]; zone: string | null }
  * heading: the headings above the passage, as a plain label (" › " between levels); never part of the quote.
  * doc: the document it is from, when the meeting has documents (answers saved before have the brief's name instead).
  */
-export type BriefSource = { id: number; text: string; heading?: string; doc?: string }
+export type BriefSource = {
+  id: number
+  text: string
+  heading?: string
+  doc?: string
+  /** where it is from: a document (the default), earlier in this meeting, or a past meeting */
+  kind?: 'doc' | 'transcript' | 'meeting'
+  /** a past meeting's title and when it was */
+  title?: string
+  startedAt?: number
+  /** where in the meeting it was said, from its start */
+  atMs?: number
+}
+/** what the copilot answers from besides the meeting's documents */
+export type CopilotSources = { transcript: boolean; meetings: boolean }
 /** a document attached to a meeting */
 export type BriefDocument = { id: number; name: string }
 export type BriefAnswer = { question: string; name: string; sources: BriefSource[]; entryId: number | null; canDraft: boolean }
@@ -24,7 +38,7 @@ export type CopilotAnswer = Pick<BriefAnswer, 'question' | 'name' | 'sources' | 
   draft: BriefDraft | null
 }
 /** detected: the latest question heard, answered or not (auto off) */
-export type CopilotState = { meetingId: string; auto: boolean; detected: string; answer: CopilotAnswer | null }
+export type CopilotState = { meetingId: string; auto: boolean; detected: string; answer: CopilotAnswer | null; sources: CopilotSources }
 
 export const MAX_BRIEF_QUESTION = 500
 
@@ -74,6 +88,31 @@ export function detectQuestion(text: string): string | undefined {
     if (/[?？]$/u.test(sentence) || (ASKS.test(opening) && !STATEMENT.test(opening))) return sentence.slice(0, MAX_BRIEF_QUESTION)
   }
   return undefined
+}
+
+// "last time", "what did we decide", "la dernière fois": a question about what was said before
+const LOOKS_BACK = new RegExp('(?<![\\p{L}\\p{N}])(?:' + [
+  'last\\s+(?:time|week|month|meeting|call|quarter)', 'earlier', 'before', 'previous(?:ly)?', 'again', 'remind\\s+(?:me|us)', 'recap',
+  '(?:did|have|had)\\s+we', 'we\\s+(?:agreed|decided|said|discussed|talked|mentioned|promised)', '(?:you|they|he|she)\\s+(?:said|mentioned|promised)',
+  'la\\s+dernière\\s+fois', 'tout\\s+à\\s+l[\'’]heure', 'avant', 'précédent(?:e)?', 'semaine\\s+dernière', 'on\\s+(?:avait|a)\\s+(?:dit|décidé|convenu)',
+  'nous\\s+avions', 'rappel(?:le|ez)', 'déjà',
+].join('|') + ')(?![\\p{L}\\p{N}])', 'iu')
+/** A question about what was said before: heard in a meeting, it is also looked up in the transcript and past meetings. */
+export const looksBack = (question: string) => LOOKS_BACK.test(question)
+
+const clock = (ms: number) => { const s = Math.max(0, Math.round(ms / 1000)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60
+  return `${h ? `${h}:${String(m).padStart(2, '0')}` : m}:${String(s % 60).padStart(2, '0')}` }
+/**
+ * Where a source is from, said in a few words: the document's name; "This meeting · 12:04" (minutes into it); or a past
+ * meeting's title and day, "Pilot kickoff · 3 Nov". fallback: an answer's name, for sources saved before there were kinds.
+ */
+export function sourceLabel(source: BriefSource, fallback: string, locale = 'en'): string {
+  if (source.kind === 'transcript') return source.atMs === undefined ? 'This meeting' : `This meeting · ${clock(source.atMs)}`
+  if (source.kind === 'meeting') {
+    const day = source.startedAt === undefined ? '' : new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' }).format(source.startedAt)
+    return [source.title?.trim() || 'Past meeting', day].filter(Boolean).join(' · ')
+  }
+  return source.doc ?? fallback
 }
 
 /** Wait for punctuation in volatile speech before treating it as a question. */

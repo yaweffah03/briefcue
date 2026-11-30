@@ -39,6 +39,8 @@ export type Settings = { theme?: 'light' | 'dark'; language?: string; /** what t
   showNextMeeting?: boolean
   /** Desktop alerts for upcoming events. */
   calendarAlerts?: boolean
+  /** what the meeting copilot answers from besides the meeting's documents; both on unless turned off */
+  copilotSources?: { transcript?: boolean; meetings?: boolean }
   /** the floating recording control; on by default */
   showRecordingPill?: boolean
   /** the Dock icon; on unless turned off */

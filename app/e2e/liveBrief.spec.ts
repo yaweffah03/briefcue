@@ -55,7 +55,7 @@ for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { 
       else await expect(card).toContainText(fact)
       await widget.locator('.widget-morph').screenshot({ path: info.outputPath('widget-answer.png') })
       await page.locator('.live-brief').screenshot({ path: info.outputPath('meeting-copilot.png') })
-      const question = page.getByRole('textbox', { name: 'Ask the documents' })
+      const question = page.getByRole('textbox', { name: 'Ask the copilot' })
       // the answer comes from the document that has it, and says which
       await question.fill('How much is the annual licence?')
       await question.press('Enter')
@@ -63,7 +63,7 @@ for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { 
       await expect(answer.locator('blockquote').first()).toContainText('The annual licence costs 4,800 euros per team')
       await question.fill('What does it say about the weather?')
       await question.press('Enter')
-      await expect(answer).toContainText('No matching passage in the documents.')
+      await expect(answer).toContainText('Nothing found for this question.')
       await page.getByTestId('note-stop').click()
       await expect(page.getByTestId('note-summary-tab')).toBeVisible({ timeout: 30_000 })
       await expect(page.getByTestId('note-summary-tab')).toHaveAttribute('aria-selected', 'true')
@@ -72,7 +72,7 @@ for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { 
       await expect.poll(() => page.evaluate(id => window.yogurt.notes.get(id).then(note => note.status), id)).toBe('done')
       const summary = await page.evaluate(id => window.yogurt.notes.get(id), id)
       expect(summary.status).toBe('done')
-      expect(summary.enhanced).toContain('## Answers from the meeting documents')
+      expect(summary.enhanced).toContain('## Answers from the meeting copilot')
       const source = drafts ? '**Source:** launch.md' : '**From launch.md'
       expect(summary.enhanced).toContain(source)
       expect(summary.enhanced).toContain(fact)
@@ -86,7 +86,7 @@ for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { 
         .toEqual(['brief-pricing.pdf', 'brief-team.docx'])
       await page.evaluate(id => window.yogurt.notes.writeAgain(id), id)
       const rewritten = await page.evaluate(id => window.yogurt.notes.get(id), id)
-      expect(rewritten.enhanced!.match(/## Answers from the meeting documents/g)).toHaveLength(1)
+      expect(rewritten.enhanced!.match(/## Answers from the meeting copilot/g)).toHaveLength(1)
       expect(rewritten.enhanced).toContain(source)
       expect(rewritten.enhanced).toContain(fact)
     } finally { await app.close() }

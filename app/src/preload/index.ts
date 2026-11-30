@@ -78,6 +78,7 @@ const api: YogurtApi = {
       return () => { ipcRenderer.removeListener('live-brief:state', on) }
     },
     setAuto: (id, on) => ipcRenderer.invoke('live-brief:auto', id, on),
+    setSources: (id, sources) => ipcRenderer.invoke('live-brief:sources', id, sources),
   },
   meetings: {
     takeRecordingReminder: () => ipcRenderer.invoke('meetings:take-recording-reminder'),

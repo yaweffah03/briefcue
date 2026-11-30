@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createCopilot } from '../src/main/copilot'
 import { draftBriefAnswer, type DraftResult } from '../src/main/briefDraft'
 import { createQueue } from '../src/main/notes/queue'
-import { detectQuestion, type BriefDraft, type BriefSource, type CopilotState } from '../src/shared/liveBrief'
+import { detectQuestion, type BriefDraft, type BriefSource, type CopilotSources, type CopilotState } from '../src/shared/liveBrief'
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 const BUDGET: BriefSource = { id: 1, heading: 'Pilot budget', text: 'The pilot budget is €12,500.' }
@@ -26,14 +26,18 @@ describe('hearing a question', () => {
 })
 
 /** a copilot over stubs; drafts run through draft() so a test controls them */
-function setup(o: { draft?: (x: Parameters<Parameters<typeof createCopilot>[0]['draft']>[0]) => Promise<DraftResult>; off?: string; found?: BriefSource[]; saved?: BriefDraft | null } = {}) {
+function setup(o: { draft?: (x: Parameters<Parameters<typeof createCopilot>[0]['draft']>[0]) => Promise<DraftResult>; off?: string; found?: BriefSource[]; saved?: BriefDraft | null; docs?: Array<{ name: string; text: string }> } = {}) {
   const sent: CopilotState[] = []
+  const finds: Array<{ question: string; use: CopilotSources }> = []
+  let chosen: CopilotSources = { transcript: true, meetings: true }
   const saved: Array<{ question: string }> = []
   const drafts = new Map<number, BriefDraft>()
   let clock = 0
   const copilot = createCopilot({
-    docs: () => [{ name: 'pilot.md', text: 'brief' }],
-    find: async (_id, _text, question) => o.found ?? (/budget|cost|coûte|pilot/i.test(question) ? [BUDGET] : []),
+    docs: () => o.docs ?? [{ name: 'pilot.md', text: 'brief' }],
+    find: async (_id, _text, question, _recent, use) => { finds.push({ question, use }); return o.found ?? (/budget|cost|coûte|pilot/i.test(question) ? [BUDGET] : []) },
+    sources: () => chosen,
+    setSources: next => { chosen = next },
     save: (_id, answer) => { saved.push(answer); return saved.length },
     savedDraft: (_id, entryId) => o.saved ?? drafts.get(entryId) ?? null,
     saveDraft: (_id, entryId, draft) => { drafts.set(entryId, draft) },
@@ -45,7 +49,7 @@ function setup(o: { draft?: (x: Parameters<Parameters<typeof createCopilot>[0]['
     now: () => clock,
   })
   const line = (track: 'me' | 'them', text: string, startMs = clock) => ({ meetingId: 'm', track, startMs, endMs: startMs + 1000, text })
-  return { copilot, sent, saved, drafts, line, advance: (ms: number) => { clock += ms }, last: () => sent.at(-1)! }
+  return { copilot, sent, saved, drafts, finds, line, advance: (ms: number) => { clock += ms }, last: () => sent.at(-1)! }
 }
 
 describe('the meeting copilot', () => {
@@ -171,6 +175,45 @@ describe('the meeting copilot', () => {
     expect(last()).toMatchObject({ auto: false, detected: 'What is the pilot budget', answer: null })
     copilot.reset('m')
     expect(last()).toMatchObject({ auto: false, detected: '', answer: null })
+  })
+})
+
+describe('what the copilot answers from', () => {
+  it('looks in this meeting and past meetings for a typed question, and for a heard one only when it looks back', async () => {
+    const { copilot, finds, line, advance } = setup()
+    await copilot.ask('m', 'What is the pilot budget?')
+    copilot.onSegment(line('them', 'What is the pilot budget for next year'))
+    advance(5000)
+    copilot.onSegment(line('them', 'What did we decide last time about the pilot', 10_000))
+    await wait(20)
+    expect(finds).toEqual([
+      { question: 'What is the pilot budget?', use: { transcript: true, meetings: true } },
+      { question: 'What is the pilot budget for next year', use: { transcript: false, meetings: false } },
+      { question: 'What did we decide last time about the pilot', use: { transcript: true, meetings: true } },
+    ])
+  })
+
+  it('answers without documents from what was said, and keeps the choice of sources', async () => {
+    const { copilot, finds, line, advance, last } = setup({ docs: [] })
+    // heard small talk with no documents: nothing to look in
+    copilot.onSegment(line('them', 'What is the pilot budget for next year'))
+    await wait(20)
+    expect(finds).toEqual([])
+    advance(5000)
+    copilot.onSegment(line('them', 'Remind me what we agreed for the pilot', 10_000))
+    await wait(20)
+    expect(finds.map(f => f.question)).toEqual(['Remind me what we agreed for the pilot'])
+    copilot.setSources('m', { transcript: true, meetings: false })
+    expect(last().sources).toEqual({ transcript: true, meetings: false })
+    await copilot.ask('m', 'What did Ama say about the pilot?')
+    expect(finds.at(-1)!.use).toEqual({ transcript: true, meetings: false })
+    copilot.setSources('m', { transcript: false, meetings: false })
+    expect(await copilot.ask('m', 'What did Ama say about the pilot?')).toBeNull()
+  })
+
+  it('names an answer for where its best passage is from', async () => {
+    const said = setup({ found: [{ id: 1, kind: 'transcript', text: 'Ama: the pilot is €12,500', atMs: 754_000 }] })
+    expect(await said.copilot.ask('m', 'What did Ama say?')).toMatchObject({ name: 'This meeting · 12:34' })
   })
 })
 

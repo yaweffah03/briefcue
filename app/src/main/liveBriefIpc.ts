@@ -1,9 +1,10 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import { basename } from 'node:path'
-import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefSettings, type BriefUploadResult, type CopilotAnswer, type CopilotState } from '../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefSettings, type BriefSource, type BriefUploadResult, type CopilotAnswer, type CopilotSources, type CopilotState } from '../shared/liveBrief'
 import { BRIEF_EXTENSIONS, readBriefFile } from './briefFiles'
 import { draftBriefAnswer, describeDraft } from './briefDraft'
-import { createBriefSearch, type BriefDoc } from './briefSearch'
+import { createBriefSearch, MEANING_WAIT_MS, type BriefDoc } from './briefSearch'
+import { combineSources, createTranscriptSearch } from './copilotSources'
 import { createCopilot } from './copilot'
 import type { Embedder } from './library/embedder'
 import { isId } from './ipcArgs'
@@ -29,9 +30,22 @@ export function hookLiveBrief(d: {
   queue: Queue
   model: NotesModel
   embedder?: Pick<Embedder, 'ready' | 'model' | 'query' | 'docs'>
+  /** past meetings closest to a question (the library's finished meetings) */
+  pastMeetings?: (question: string, query?: Float32Array) => BriefSource[]
+  /** the person's choice of sources, kept in their settings */
+  sources: () => CopilotSources
+  setSources: (sources: CopilotSources) => void
 }) {
   const { store } = d
   const search = createBriefSearch({ embedder: d.embedder })
+  const transcript = createTranscriptSearch({ embedder: d.embedder })
+  /** the question's meaning, once for all three searches; undefined without the model or when it is slow */
+  const meaning = async (question: string) => {
+    if (!d.embedder?.ready()) return undefined
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const late = new Promise<undefined>(resolve => { timer = setTimeout(() => resolve(undefined), MEANING_WAIT_MS); timer?.unref?.() })
+    try { return await Promise.race([d.embedder.query(question), late]) } catch { return undefined } finally { clearTimeout(timer) }
+  }
   /** the log already says why there are no drafts */
   let toldOff = false
   let choosing = false
@@ -54,7 +68,16 @@ export function hookLiveBrief(d: {
   }
   const copilot = createCopilot({
     docs,
-    find: (id, list, question, recent) => search.find(id, list, question, recent),
+    find: async (id, list, question, recent, use) => {
+      const query = await meaning(question)
+      const [fromDocs, said] = await Promise.all([
+        search.find(id, list, question, recent, query),
+        use.transcript ? transcript(id, store.segments(id), question, query) : [],
+      ])
+      return combineSources(fromDocs, said, use.meetings && d.pastMeetings ? d.pastMeetings(question, query) : [])
+    },
+    sources: d.sources,
+    setSources: d.setSources,
     save: (id, answer) => store.saveBriefAnswer(id, answer),
     savedDraft: (id, entryId) => store.briefAnswers(id, entryId)[0]?.draft ?? null,
     saveDraft: (id, entryId, draft) => store.setBriefAnswerDraft(id, entryId, draft),
@@ -124,6 +147,12 @@ export function hookLiveBrief(d: {
   })
   ipcMain.handle('live-brief:state', (event, id: unknown): CopilotState | null =>
     (main(event.sender) || d.isWidget(event.sender)) && known(id) ? copilot.state(id) : null)
+  ipcMain.handle('live-brief:sources', (event, id: unknown, value: unknown) => {
+    const v = value as Partial<CopilotSources> | null
+    if (!main(event.sender) || !known(id) || !v || typeof v.transcript !== 'boolean' || typeof v.meetings !== 'boolean') return false
+    copilot.setSources(id, { transcript: v.transcript, meetings: v.meetings })
+    return true
+  })
   ipcMain.handle('live-brief:auto', (event, id: unknown, on: unknown) => {
     if (!main(event.sender) || !known(id) || typeof on !== 'boolean') return false
     copilot.setAuto(id, on)

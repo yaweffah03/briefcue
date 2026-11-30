@@ -1,4 +1,4 @@
-import type { BriefSettings, BriefUploadResult, CopilotAnswer, CopilotState } from './liveBrief'
+import type { BriefSettings, BriefUploadResult, CopilotAnswer, CopilotSources, CopilotState } from './liveBrief'
 export type TranscriptionTiming = 'live' | 'after-call' | 'manual'
 export type SummaryTiming = 'after-call' | 'manual'
 import type { CompanionStatus } from './companion'
@@ -90,6 +90,8 @@ export type YogurtApi = {
     onState(cb: (state: CopilotState) => void): () => void
     /** answer questions heard in the meeting */
     setAuto(id: string, on: boolean): Promise<boolean>
+    /** answer from this meeting's transcript and past meetings too (saved for every meeting) */
+    setSources(id: string, sources: CopilotSources): Promise<boolean>
   }
   meetings: {
     /** consumes the initial recording reminder once, never on Resume */

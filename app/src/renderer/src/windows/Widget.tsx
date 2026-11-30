@@ -6,9 +6,9 @@ import { bubbles, turns, withLive } from '../../../shared/transcript'
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { ArrowDown, TriangleAlert } from '../components/Icons'
 import type { Segment, TranscriptPartial, WidgetView } from '../../../shared/types'
-import { sourceParts, type CopilotAnswer, type CopilotState } from '../../../shared/liveBrief'
+import { sourceLabel, sourceParts, type CopilotAnswer, type CopilotState } from '../../../shared/liveBrief'
 import { formatElapsed } from '../../../shared/wave'
-import { t } from '../../../shared/i18n'
+import { language, t } from '../../../shared/i18n'
 import { MicFeedback, MicToggle } from '../components/MicToggle'
 import { micIsOff } from '../../../shared/types'
 import { RecordingPill } from '../components/RecordingPill'
@@ -131,9 +131,9 @@ function AnswerCard({ answer, close }: { answer: CopilotAnswer; close: () => voi
     </div>
     {drafted ? <p className="widget-answer-text" data-testid="widget-answer-text" dir="auto">{drafted}</p>
       : quote ? <blockquote className="widget-answer-quote" dir="auto">{quote}</blockquote>
-      : <p className="widget-answer-muted">{'No matching passage in the documents.'}</p>}
+      : <p className="widget-answer-muted">{'Nothing found for this question.'}</p>}
     {answer.status === 'drafting' && !drafted && <p className="widget-answer-muted">{'Writing a short answer…'}</p>}
-    {cited && <p className="widget-answer-source">{cited.doc ?? answer.name} [{cited.id}]{label && ` · ${label}`}</p>}
+    {cited && <p className="widget-answer-source">{sourceLabel(cited, answer.name, language())} [{cited.id}]{label && ` · ${label}`}</p>}
   </div>
 }
 

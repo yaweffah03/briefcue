@@ -84,6 +84,7 @@ import { createQueue, isSmallMac, notesMemory } from './notes/queue'
 import type { ContextChip } from '../shared/askContext'
 import { Library } from './library/store'
 import { createEmbedder } from './library/embedder'
+import { findPastMeetings } from './copilotSources'
 import { availableMemory, fileBytes, noRoomToDraft, tooBigToDraft } from './draftRoom'
 import { createIndexer } from './library/indexer'
 import { hookConversations } from './library/conversations'
@@ -864,6 +865,10 @@ app.whenReady().then(() => {
   const copilot = hookLiveBrief({
     window: () => win, store, queue, model, embedder,
     isWidget: sender => sentByWidget(sender),
+    // past meetings come from the library set up below (Ask's search): looked up only once a question needs them
+    pastMeetings: (question, query) => findPastMeetings({ library, vectors: () => indexer.vectors() }, question, query),
+    sources: () => { const s = loadSettings(settingsFile).copilotSources; return { transcript: s?.transcript !== false, meetings: s?.meetings !== false } },
+    setSources: sources => { updateSettings(settingsFile, { copilotSources: sources }) },
     send: state => { win?.webContents.send('live-brief:state', state); sendWidgetTranscript('live-brief:state', state) },
     active: id => activeMeeting()?.id === id,
     draftsOff: () => !setup.notesPath() ? 'the notes model is not downloaded yet' : smallMac ? notesTooBig() : undefined,

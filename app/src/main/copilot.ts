@@ -1,4 +1,4 @@
-import { detectQuestion, MAX_BRIEF_QUESTION, spokenQuestion, type BriefDraft, type BriefSource, type CopilotAnswer, type CopilotState } from '../shared/liveBrief'
+import { detectQuestion, looksBack, MAX_BRIEF_QUESTION, sourceLabel, spokenQuestion, type BriefDraft, type BriefSource, type CopilotAnswer, type CopilotSources, type CopilotState } from '../shared/liveBrief'
 import type { DraftResult } from './briefDraft'
 import type { BriefDoc } from './briefSearch'
 
@@ -36,7 +36,11 @@ const mayBeUnknown = (text: string) => { const t = text.trim().toUpperCase(); re
 export function createCopilot(d: {
   /** the meeting's documents; none: nothing to answer from */
   docs: (id: string) => BriefDoc[]
-  find: (id: string, docs: BriefDoc[], question: string, recent: string) => Promise<BriefSource[]>
+  /** use: besides the documents, whether to look in this meeting's transcript and in past meetings */
+  find: (id: string, docs: BriefDoc[], question: string, recent: string, use: CopilotSources) => Promise<BriefSource[]>
+  /** the person's choice of sources (kept in their settings) */
+  sources: () => CopilotSources
+  setSources: (sources: CopilotSources) => void
   save: (id: string, answer: { name: string; question: string; sources: BriefSource[] }) => number
   savedDraft: (id: string, entryId: number) => BriefDraft | null
   saveDraft: (id: string, entryId: number, draft: BriefDraft) => void
@@ -56,7 +60,7 @@ export function createCopilot(d: {
   }
   const state = (id: string): CopilotState => {
     const m = meeting(id)
-    return { meetingId: id, auto: m.auto, detected: m.detected, answer: m.answer && { ...m.answer, sources: [...m.answer.sources] } }
+    return { meetingId: id, auto: m.auto, detected: m.detected, answer: m.answer && { ...m.answer, sources: [...m.answer.sources] }, sources: d.sources() }
   }
   const push = (id: string) => d.send(state(id))
 
@@ -86,19 +90,30 @@ export function createCopilot(d: {
     push(id)
   }
 
-  /** auto: a question heard in the meeting, not asked: one the brief has nothing on leaves the current answer */
+  /**
+   * What a question is looked up in: a typed one in everything the person chose; a heard one in the documents, and in
+   * the transcript and past meetings only when it looks back ("what did we decide last time?"), so small talk heard in
+   * a call never brings up an old meeting's small talk.
+   */
+  const usedFor = (question: string, heard: boolean): CopilotSources => {
+    const chosen = d.sources(), wide = !heard || looksBack(question)
+    return { transcript: chosen.transcript && wide, meetings: chosen.meetings && wide }
+  }
+
+  /** auto: a question heard in the meeting, not asked: one nothing is found for leaves the current answer */
   const ask = async (id: string, raw: string, o: { live?: string; auto?: boolean } = {}): Promise<CopilotAnswer | null> => {
     const docs = d.docs(id)
     const question = raw.trim().slice(0, MAX_BRIEF_QUESTION)
-    if (!docs.length || !question || !d.active(id)) return null
+    const use = usedFor(question, !!o.auto)
+    if ((!docs.length && !use.transcript && !use.meetings) || !question || !d.active(id)) return null
     const m = meeting(id)
     const seq = ++m.seq
     const live = o.live ?? m.live
-    const sources = await d.find(id, docs, question, d.recent(id, live))
+    const sources = await d.find(id, docs, question, d.recent(id, live), use)
     if (seq !== m.seq || !d.active(id)) return null
     if (o.auto && !sources.length) return null
-    // the answer is named for the document its best passage is from
-    const name = sources[0]?.doc ?? docs[0].name
+    // the answer is named for where its best passage is from
+    const name = sources[0] ? sourceLabel(sources[0], docs[0]?.name ?? 'Meeting copilot') : docs[0]?.name ?? 'Meeting copilot'
     const entryId = sources.length ? d.save(id, { name, question, sources }) : null
     const saved = entryId == null ? null : d.savedDraft(id, entryId)
     const drafts = entryId != null && !saved && !d.draftsOff()
@@ -114,7 +129,9 @@ export function createCopilot(d: {
   const consider = (id: string, m: Meeting, question: string | undefined, track: Track) => {
     if (!question || (m.heardThem && track === 'me')) return
     if (question !== m.detected) { m.detected = question; push(id) }
-    if (!m.auto || !d.docs(id).length || !d.active(id)) return
+    if (!m.auto || !d.active(id)) return
+    const use = usedFor(question, true)
+    if (!d.docs(id).length && !use.transcript && !use.meetings) return
     const at = now(), k = key(question)
     if ((k === m.asked.key && at - m.asked.at < REPEAT_MS) || at - m.asked.at < GAP_MS) return
     const before = m.asked
@@ -145,6 +162,7 @@ export function createCopilot(d: {
       consider(part.meetingId, m, spokenQuestion(part.text), part.track)
     },
     setAuto(id: string, on: boolean) { meeting(id).auto = on; push(id) },
+    setSources(id: string, sources: CopilotSources) { d.setSources(sources); push(id) },
     /** the meeting stopped: a draft still coming is dropped, the last answer stays */
     stop(id: string) {
       const m = meetings.get(id)

@@ -100,6 +100,7 @@ import { hookMcp } from './mcp'
 import { createQuietStart } from './quietStart'
 import { startArgs, startReason, type StartReason } from './startReason'
 import { quitCalledOff, quitting, recordingQuitGuard, started as startedAfterQuit } from './quitByUser'
+import { createQuitSteps } from './quitSteps'
 import { deleteRecording } from './deleteRecording'
 import { AUDIO_SCHEME, audioExts, createAudioHandler, playbackFile, trackFile, type AudioExt } from './audio'
 import { helperDecode, wavDecode } from './asr/backfill'
@@ -117,6 +118,9 @@ protocol.registerSchemesAsPrivileged([{ scheme: AUDIO_SCHEME, privileges: { stan
 
 app.setName(appName)
 // Windows shows notifications only for an app with this id (the installer's shortcut carries the same one, electron-builder appId)
+// each part of the app (tray, mic watch, speech servers, helpers, companion…) cleans up on will-quit: one listener each,
+// a dozen in all, not a leak, so Node's warning at 10 is only noise in the log
+app.setMaxListeners(30)
 if (process.platform === 'win32') app.setAppUserModelId(briefcueBuild ? 'so.yogurt.meeting-copilot' : 'so.yogurt.app')
 app.setPath('userData', userDataDir())
 // before anything goes online: a company's own HTTPS certificate, installed in the system, is trusted too (#115)
@@ -890,8 +894,8 @@ app.whenReady().then(() => {
       void noRoomToDraft({ available: isFake() ? async () => Number(process.env.YOGURT_FAKE_AVAILABLE_GB ?? 8) * 2 ** 30 : availableMemory, loaded: true, modelBytes: 0 })
         .then(short => { if (short && queue.letGo()) console.warn(`Live brief: notes model let go during the recording – ${short}`) })
     }, 30_000)
+    // unref'd: it never holds up quitting, so it needs no will-quit listener of its own
     memoryCheck.unref()
-    app.once('will-quit', () => clearInterval(memoryCheck))
   }
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {
     await model.unload()
@@ -1258,10 +1262,17 @@ app.whenReady().then(() => {
     // #127: a quit left no line of its own, so what it stopped (whisper-server loading) looked like a crash
     console.info('APP quitting')
      savedTranscriptions.shutdown()
+    // each step logged with its time; once the edits are safe, a deadline so a hang never keeps Briefcue half-quit
+    const steps = createQuitSteps({ exit: () => {
+      // app.exit skips will-quit: its clean-up (speech servers, helpers, the quit marker) runs here first
+      try { app.emit('will-quit', { preventDefault() {} }) } catch (err) { console.error('quit clean-up failed', err) }
+      app.exit(0)
+    } })
     void (async () => {
-      const flushed = await flushRenderer()
+      const flushed = await steps.step('saving the latest edits', flushRenderer())
       const saved = notes.retryDrafts()
       if (!flushed || !saved) {
+        console.warn(`APP quit: edits not saved (${flushed ? 'a draft' : 'the open note'}): asking`)
         const options = { type: 'warning' as const, title: t("Yogurt couldn't finish saving"),
           message: t("Yogurt couldn't finish saving"), detail: t('Return to your notes to try again. Quitting now may discard your latest changes.'),
           buttons: [t('Return to notes'), t('Quit without saving')], defaultId: 0, cancelId: 0, noLink: true }
@@ -1273,17 +1284,23 @@ app.whenReady().then(() => {
         }
         discardUnsaved = true
       }
+      steps.arm()
       // If final unload is vetoed, the resumed UI must describe the same stopped capture.
       const recording = activeMeeting()
       if (recording) stopMeeting(recording.id, 'quit')
       // Music, recorder files and transcription still receive the same bounded graceful shutdown.
       // the companion says goodbye on the network (so the phone sees the computer leave), for half a second at most
       const companionStopped = Promise.race([companion?.stop(), new Promise((r) => setTimeout(r, 500))])
-      await Promise.all([media.resume(), settleRecording().then(() => settleTranscription()), companionStopped])
+      await Promise.all([
+        steps.step('resuming paused music', media.resume()),
+        steps.step('finishing the recording', settleRecording()).then(() => steps.step('finishing the transcript', settleTranscription())),
+        steps.step('saying goodbye to the phone', companionStopped),
+      ])
       allowQuit = true
+      steps.closing()
       finishQuit()
     })().catch((err) => console.error('quit was cancelled because saving or shutdown failed', err)).finally(() => {
-      if (!allowQuit) resumeEditing()
+      if (!allowQuit) { steps.disarm(); resumeEditing() }
     })
   })
   app.on('will-quit', stopTranscriptionServer)

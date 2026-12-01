@@ -1,0 +1,47 @@
+/*
+ * Briefcue's colours, from its icon: ink and graphite surfaces, paper text, and the cue green for what matters (record,
+ * send, the answer card, focus). Only Briefcue builds set data-brand (main.tsx); Yogurt's palette is untouched.
+ * Light mode uses a deeper green, as the cue green is too faint on white for text and white-on-green buttons.
+ */
+:root[data-brand=briefcue] {
+  /* checkboxes, radios and sliders in the brand colour, not the system blue */
+  accent-color: var(--accent);
+  --accent: #0B7A53;
+  --primary: #0B7A53;
+  --primary-ink: #FFFFFF;
+  --pill-accent: #3DDC97;
+  --pill: #121417;
+  --pill-ink: #E8EAED;
+}
+:root[data-brand=briefcue]:not(.widget) {
+  --ink: #1D2024;
+  --heading: #1D2024;
+  --written: #4E535A;
+  --muted: #5F656D;
+  --selected: color-mix(in srgb, var(--accent) 7%, var(--control-hover));
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-brand=briefcue] {
+    --accent: #3DDC97;
+    --primary: #3DDC97;
+    --primary-ink: #0B1A13;
+    --accent-soft: color-mix(in srgb, var(--accent) 14%, var(--bg));
+  }
+  :root[data-brand=briefcue]:not(.widget) {
+    --bg: #141619;
+    --chrome: #1A1D21;
+    --card: #181B1F;
+    --float: #22252A;
+    --ink: #E8EAED;
+    --heading: #E8EAED;
+    --written: #C3C7CD;
+    --muted: #9AA0A8;
+    --line: #2C3036;
+    --control: #2B2F35;
+    --control-hover: #333840;
+    --control-pressed: #3A3F47;
+    --selected: color-mix(in srgb, var(--accent) 8%, var(--control-hover));
+  }
+}
+/* the recording pill and its onboarding picture: dark in both appearances, in the icon's ink */
+html[data-brand=briefcue].widget, html[data-brand=briefcue] .widget-pill[data-illustration] { --pill:#121417;--pill-ink:#E8EAED;--widget-line:#3A3F47; }

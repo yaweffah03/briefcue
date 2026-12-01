@@ -1,9 +1,20 @@
 import tile from '../../../../build/icons/128x128.png'
+import briefcueTile from '../../../../build/briefcue/icons/128x128.png'
 import { MARK, MARK_FIT, WORD } from '../../../shared/logo'
 import { appName, briefcueBuild } from '../../../shared/brand'
 
-/** The Yogurt mark. */
-export function Logo({ size = 28, className = 'text-accent' }: { size?: number; className?: string }) {
+/** Briefcue's cue green: the cursor of its mark, the same on every background. */
+export const CUE_GREEN = '#3DDC97'
+
+/** The Yogurt mark; in Briefcue, a line of text (in the text colour) and the green cue after it. */
+export function Logo({ size = 28, className }: { size?: number; className?: string }) {
+  if (briefcueBuild) return (
+    <svg data-testid="logo" role="img" aria-label={appName} width={size} height={size} viewBox="0 0 100 100" className={`shrink-0 ${className ?? 'text-ink'}`}>
+      <rect x="10" y="44" width="58" height="12" rx="6" fill="currentColor" />
+      <rect x="78" y="29" width="10" height="42" rx="5" fill={CUE_GREEN} />
+    </svg>
+  )
+  className ??= 'text-accent'
   return (
     <svg data-testid="logo" role="img" aria-label={appName} width={size} height={size} viewBox="0 0 100 100" className={`shrink-0 ${className}`}>
       <path fill="currentColor" fillRule="evenodd" transform={MARK_FIT} d={MARK} />
@@ -26,6 +37,8 @@ export function Wordmark({ height = 32 }: { height?: number }) {
 
 /** The app tile used by the call prompt and its onboarding illustration. */
 export function AppIcon({ className }: { className: string }) {
+  // Briefcue's tile is dark in both appearances
+  if (briefcueBuild) return <picture className={className}><img src={briefcueTile} alt="" className="size-full" /></picture>
   return <picture className={className}>
     <source media="(prefers-color-scheme: dark)" srcSet="./prompt-icon-dark.png" />
     <img src={tile} alt="" className="size-full" />

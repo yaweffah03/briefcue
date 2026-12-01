@@ -9,6 +9,7 @@ import { onLanguage } from '../shared/i18n'
 import { onRecordingEvent, recordingPaused } from './capture'
 import { matchesEvent, type CalEvent } from './calendar'
 import { quitByUser } from './quitByUser'
+import { briefcueBuild } from '../shared/brand'
 
 function systemTrayTime(start: number, dated: boolean): string {
   let hour12: boolean | undefined
@@ -20,6 +21,8 @@ function systemTrayTime(start: number, dated: boolean): string {
 }
 
 function iconPath(name = 'tray'): string {
+  // Briefcue's menu bar icons sit next to Yogurt's, named briefcue-tray*.png (the colour ones off a Mac stay Yogurt's)
+  if (briefcueBuild && name.startsWith('tray') && !name.startsWith('tray-color') && !name.startsWith('tray-recording')) name = `briefcue-${name}`
   const candidates = [
     process.resourcesPath && join(process.resourcesPath, `${name}.png`),
     join(__dirname, `../../resources/${name}.png`),

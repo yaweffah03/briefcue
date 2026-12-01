@@ -31,7 +31,7 @@ export default defineConfig({
         name: 'yogurt-csp',
         apply: 'build',
         transformIndexHtml: (html: string) =>
-          (process.env.BRIEFCUE_BUILD === '1' ? html.replace('<title>Yogurt</title>', '<title>Briefcue</title>') : html)
+          (process.env.BRIEFCUE_BUILD === '1' ? html.replace('<title>Yogurt</title>', '<title>Briefcue</title>').replace(/href="\/favicon(-dark)?\.png"/g, 'href="/briefcue-favicon.png"') : html)
             .replace('<head>', `<head>\n    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; connect-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; media-src 'self' blob: yogurt-audio:" />`),
       },
     ],

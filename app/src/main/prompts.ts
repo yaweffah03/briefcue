@@ -6,6 +6,7 @@ import type { PromptAction, PromptView } from '../shared/types'
 import { t } from '../shared/i18n'
 import { floatingType, floatOverFullScreen } from './float'
 import { activeMeeting, onMeetingStop } from './meeting'
+import { briefcueBuild } from '../shared/brand'
 
 const BACKGROUND = process.env.YOGURT_BACKGROUND === '1'
 const ACTIONS: readonly string[] = ['take-notes', 'close', 'stop', 'keep-going'] satisfies PromptAction[]
@@ -14,7 +15,8 @@ const ACTIONS: readonly string[] = ['take-notes', 'close', 'stop', 'keep-going']
 function createCard(kind: PromptView['kind'], os = 'darwin'): BrowserWindow {
   const { workArea } = screen.getPrimaryDisplay()
   const width = 381, height = 60
-  const background = () => nativeTheme.shouldUseDarkColors ? '#29292B' : '#FFFFFF'
+  // the card's own colour (--float), so it never flashes another while its page loads
+  const background = () => nativeTheme.shouldUseDarkColors ? (briefcueBuild ? '#22252A' : '#29292B') : '#FFFFFF'
   // A Mac: the Take notes card is a non-activating panel like the widget, so clicking it (its X included) never makes
   // Yogurt the active app and brings its window forward. The stop card takes keyboard focus, so it stays a plain window.
   const type = floatingType(os, kind === 'start' ? 'panel' : undefined, kind === 'stop')

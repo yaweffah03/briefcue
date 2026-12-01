@@ -1,0 +1,14 @@
+{
+  "extends": "./electron-builder.yml",
+  "publish": null,
+  "productName": "Briefcue",
+  "appId": "so.yogurt.meeting-copilot",
+  "extraMetadata": { "name": "briefcue" },
+  "mac": {
+    "icon": "build/briefcue/icon.icns",
+    "identity": null,
+    "notarize": false,
+    "artifactName": "Briefcue-mac-${arch}.${ext}",
+    "target": [{ "target": "dir", "arch": ["arm64"] }]
+  }
+}

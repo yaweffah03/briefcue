@@ -61,6 +61,8 @@ export function createQueue(o: {
    * first). They stop when transcription falls behind, and the model is let go idleMs after the last one.
    */
   liveWhileRecording?: () => boolean
+  /** a small Mac: how long a model loaded for drafts during a recording stays after the last one (idleMs if not set) */
+  liveIdleMs?: number
 }) {
   const waiting: Entry[] = []
   let running: { entry: Entry; abort: AbortController } | undefined
@@ -112,7 +114,7 @@ export function createQueue(o: {
       idleTimer = undefined
       if (running) return
       if (o.recording() ? draftedWhileRecording && !waiting.some((e) => allowed(e.kind)) : !waiting.length) { draftedWhileRecording = false; void release() }
-    }, o.idleMs ?? IDLE_UNLOAD_MS)
+    }, (o.recording() && draftedWhileRecording ? o.liveIdleMs : undefined) ?? o.idleMs ?? IDLE_UNLOAD_MS)
   }
   const disarmIdle = () => { if (idleTimer) { clearTimeout(idleTimer); idleTimer = undefined } }
 
@@ -222,6 +224,14 @@ export function createQueue(o: {
       for (const e of waiting.filter((x) => x.meetingId === meetingId)) { waiting.splice(waiting.indexOf(e), 1); e.resolve() }
       if (running?.entry.meetingId === meetingId) running.abort.abort()
       pump()
+    },
+    /** memory is short (a small Mac's check while it records): the models go now, unless a job is using them */
+    letGo() {
+      if (running) return false
+      disarmIdle()
+      draftedWhileRecording = false
+      void release()
+      return true
     },
     /** the first notes model has landed: what waited for it runs now */
     modelArrived() { pump() },

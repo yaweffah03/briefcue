@@ -861,7 +861,8 @@ app.whenReady().then(() => {
   const embedder = createEmbedder({ engine, modelPath: () => setup.installed()?.embed, id: bundledCatalog.embedding.id, dims: bundledCatalog.embedding.dims })
   // a computer under 28 GB drafts live brief answers while it records only with a small notes model (gemma-4-E4B)
   const notesTooBig = () => tooBigToDraft(fileBytes(setup.notesPath()))
-  const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, liveWhileRecording: () => !!setup.notesPath() && !notesTooBig(), idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: async () => { await Promise.all([model.unload().catch(e => console.error('letting the notes model go failed', e)), embedder.unload()]) }, modelReady: () => !!setup.notesPath() })
+  // a small Mac keeps a model loaded for the copilot 5 minutes after its last answer (the memory check below lets it go sooner)
+  const queue = createQueue({ recording: () => !!activeMeeting(), smallMac, liveWhileRecording: () => !!setup.notesPath() && !notesTooBig(), ...(smallMac ? { liveIdleMs: 5 * 60_000 } : {}), idleMs: memory.idleMs, backlogMs: transcriptionBacklogMs, onIdle: async () => { await Promise.all([model.unload().catch(e => console.error('letting the notes model go failed', e)), embedder.unload()]) }, modelReady: () => !!setup.notesPath() })
   const copilot = hookLiveBrief({
     window: () => win, store, queue, model, embedder,
     isWidget: sender => sentByWidget(sender),
@@ -869,6 +870,7 @@ app.whenReady().then(() => {
     pastMeetings: (question, query) => findPastMeetings({ library, vectors: () => indexer.vectors() }, question, query),
     sources: () => { const s = loadSettings(settingsFile).copilotSources; return { transcript: s?.transcript !== false, meetings: s?.meetings !== false } },
     setSources: sources => { updateSettings(settingsFile, { copilotSources: sources }) },
+    modelLoaded: () => !!setup.notesPath() && model.loaded() === setup.notesPath(),
     send: state => { win?.webContents.send('live-brief:state', state); sendWidgetTranscript('live-brief:state', state) },
     active: id => activeMeeting()?.id === id,
     draftsOff: () => !setup.notesPath() ? 'the notes model is not downloaded yet' : smallMac ? notesTooBig() : undefined,
@@ -879,8 +881,18 @@ app.whenReady().then(() => {
     }) } : {}),
   })
   copilotRef = copilot
-  onMeetingStop(m => { copilot.stop(m.id); queue.stopLive(m.id) })
+  onMeetingStop(m => { copilot.stop(m.id); copilot.stopped(m.id); queue.stopLive(m.id) })
   onMeetingStart(m => copilot.started(m.id))
+  // a small Mac with the notes model loaded during a recording: memory looked at every 30 s, and the model let go when it is short
+  if (smallMac) {
+    const memoryCheck = setInterval(() => {
+      if (!activeMeeting() || !setup.notesPath() || model.loaded() !== setup.notesPath()) return
+      void noRoomToDraft({ available: isFake() ? async () => Number(process.env.YOGURT_FAKE_AVAILABLE_GB ?? 8) * 2 ** 30 : availableMemory, loaded: true, modelBytes: 0 })
+        .then(short => { if (short && queue.letGo()) console.warn(`Live brief: notes model let go during the recording – ${short}`) })
+    }, 30_000)
+    memoryCheck.unref()
+    app.once('will-quit', () => clearInterval(memoryCheck))
+  }
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {
     await model.unload()
     remove()

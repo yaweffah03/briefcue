@@ -3,7 +3,7 @@ import { basename } from 'node:path'
 import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefSettings, type BriefSource, type BriefUploadResult, type CopilotAnswer, type CopilotSources, type CopilotState, type MeetingPrep } from '../shared/liveBrief'
 import { BRIEF_EXTENSIONS, readBriefFile } from './briefFiles'
 import { buildPrep, carryOver, eventSeries, syncFolder } from './meetingPrep'
-import { draftBriefAnswer, describeDraft } from './briefDraft'
+import { draftBriefAnswer, describeDraft, describeWarm, warmModel } from './briefDraft'
 import { createBriefSearch, MEANING_WAIT_MS, type BriefDoc } from './briefSearch'
 import { combineSources, createTranscriptSearch } from './copilotSources'
 import { createCopilot } from './copilot'
@@ -12,6 +12,9 @@ import { isId } from './ipcArgs'
 import type { Store } from './store'
 import type { NotesModel } from './notes/model'
 import type { Queue } from './notes/queue'
+
+/** a warm-up the queue turned away is tried again this long after (each wait after the one before) */
+export const WARM_RETRY_MS = [5_000, 15_000, 30_000]
 
 /** documents per meeting: more is more than anyone reads during a call */
 export const MAX_BRIEF_DOCUMENTS = 10
@@ -36,6 +39,8 @@ export function hookLiveBrief(d: {
   /** the person's choice of sources, kept in their settings */
   sources: () => CopilotSources
   setSources: (sources: CopilotSources) => void
+  /** the notes model is loaded and is the one drafts use */
+  modelLoaded?: () => boolean
 }) {
   const { store } = d
   const search = createBriefSearch({ embedder: d.embedder })
@@ -83,6 +88,33 @@ export function hookLiveBrief(d: {
     })().catch(error => console.warn('Live brief: preparing documents failed', error)).finally(() => preparing.delete(id))
     preparing.set(id, work)
     return work
+  }
+  /**
+   * A meeting with documents is recording: its documents embedded and the notes model loaded now, before the first
+   * question, where drafts are on (and, on a small Mac, there is the memory). Once per meeting.
+   */
+  const warmed = new Set<string>()
+  const getReady = async (id: string) => {
+    if (!d.active(id) || warmed.has(id)) return
+    const list = docs(id)
+    if (!list.length) return
+    warmed.add(id)
+    search.prepare(id, list)
+    const off = d.draftsOff()
+    if (off) { console.info(`Live brief: notes model not loaded ahead – ${off}`); return }
+    const warm = () => warmModel({ queue: d.queue, model: d.model, loaded: d.modelLoaded ?? (() => false), active: () => d.active(id), meetingId: id, room: d.draftRoom })
+    let result = await warm()
+    // the queue turned it away: on a small Mac the start of a recording first lets the models go for speech, and
+    // transcription can be behind for a moment; so again a little later, while the meeting goes on
+    for (const ms of WARM_RETRY_MS) {
+      if (result.warmed || result.why !== 'not-started' || !d.active(id)) break
+      await new Promise(resolve => setTimeout(resolve, ms).unref())
+      if (d.active(id)) result = await warm()
+    }
+    if (result.warmed || result.why === 'loaded') console.info(describeWarm(result))
+    else console.warn(describeWarm(result))
+    // not loaded for a reason that may pass (memory, the queue): a document added later tries again
+    if (!result.warmed && result.why !== 'loaded') warmed.delete(id)
   }
   const settingsOf = (id: string): BriefSettings => {
     const zone = store.briefZone(id)
@@ -151,6 +183,7 @@ export function hookLiveBrief(d: {
       store.setBriefFolder(id, folder)
       const synced = await syncFolder(store, id)
       changed(id)
+      void getReady(id)
       return { status: 'done', saved: [...synced.added, ...synced.updated], failed: synced.failed }
     } catch { return result }
     finally { choosing = false }
@@ -187,7 +220,7 @@ export function hookLiveBrief(d: {
         docsCache.delete(id)
         result.saved.push(name)
       }
-      if (result.saved.length) changed(id)
+      if (result.saved.length) { changed(id); void getReady(id) }
       return { ...result, status: 'done' }
     } catch { return result }
     finally { choosing = false }
@@ -225,5 +258,6 @@ export function hookLiveBrief(d: {
   })
   return { onSegment: copilot.onSegment, onPartial: copilot.onPartial, stop: copilot.stop,
     /** a meeting starts: its folder is read again, so the documents are the latest */
-    started: (id: string) => { void prepareDocs(id) } }
+    started: (id: string) => { void prepareDocs(id).then(() => getReady(id)) },
+    stopped: (id: string) => { warmed.delete(id) } }
 }

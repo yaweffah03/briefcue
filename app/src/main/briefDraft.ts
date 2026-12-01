@@ -110,3 +110,47 @@ export function describeDraft(result: DraftResult): string {
   if ('draft' in result) return `Live brief draft ready${time ? ` (${time})` : ''}`
   return `Live brief draft failed: ${result.failure}${result.detail ? ` – ${result.detail}` : ''}${time ? ` (${time})` : ''}`
 }
+
+export type WarmResult = { warmed: true; waitMs: number; loadMs: number } | { warmed: false; why: 'loaded' | 'not-started' | 'stopped' | 'meeting-ended' | 'low-memory' | 'error'; detail?: string }
+
+/**
+ * Load the notes model before the meeting's first question, so its first drafted answer only writes (about 4 s) instead
+ * of waiting for a load too (10–30 s measured). It goes through the queue like any draft, so it never runs beside other
+ * model work, and is let go by the queue's usual rules; room: the same memory check a draft has on a small Mac.
+ */
+export async function warmModel(d: {
+  queue: Pick<Queue, 'enqueue'>
+  model: Pick<NotesModel, 'llm'>
+  loaded: () => boolean
+  active: () => boolean
+  meetingId: string
+  room?: () => Promise<string | undefined>
+  now?: () => number
+}): Promise<WarmResult> {
+  if (d.loaded()) return { warmed: false, why: 'loaded' }
+  const now = d.now ?? Date.now
+  const asked = now()
+  let result: WarmResult = { warmed: false, why: 'not-started' }
+  try {
+    await d.queue.enqueue(async (signal) => {
+      const waitMs = now() - asked
+      if (signal.aborted) { result = { warmed: false, why: 'stopped' }; return }
+      if (!d.active()) { result = { warmed: false, why: 'meeting-ended' }; return }
+      // a question that came first may have loaded it already
+      if (d.loaded()) { result = { warmed: false, why: 'loaded' }; return }
+      const noRoom = await d.room?.()
+      if (noRoom) { result = { warmed: false, why: 'low-memory', detail: noRoom }; return }
+      const start = now()
+      try {
+        await d.model.llm(signal)
+        result = signal.aborted ? { warmed: false, why: 'stopped' } : { warmed: true, waitMs, loadMs: now() - start }
+      } catch (error) { result = { warmed: false, why: signal.aborted ? 'stopped' : 'error', detail: message(error) } }
+    }, 'live', d.meetingId)
+  } catch (error) { result = { warmed: false, why: 'error', detail: message(error) } }
+  return result
+}
+
+export function describeWarm(result: WarmResult): string {
+  if (result.warmed) return `Live brief: notes model loaded for the meeting's questions (queue ${seconds(result.waitMs)}, load ${seconds(result.loadMs)})`
+  return `Live brief: notes model not loaded ahead – ${result.why}${result.detail ? ` (${result.detail})` : ''}`
+}

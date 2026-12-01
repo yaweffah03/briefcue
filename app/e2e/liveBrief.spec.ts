@@ -1,5 +1,5 @@
 import { _electron as electron, expect, test } from '@playwright/test'
-import { mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -45,6 +45,9 @@ for (const { smallMac, lowMemory } of [{ smallMac: false, lowMemory: false }, { 
       await expect(answer.locator('blockquote').first()).toContainText(fact)
       await expect(answer).toContainText('launch.md [1]')
       if (drafts) await expect(answer.getByText(fact + ' [1]', { exact: true })).toBeVisible({ timeout: 10_000 })
+      // a meeting with documents loads the notes model when it starts, before the first question, where there is the memory
+      const log = () => { try { return readFileSync(join(profile, 'logs', 'main.log'), 'utf8') } catch { return '' } }
+      await expect.poll(log, { timeout: 20_000 }).toMatch(lowMemory ? /notes model not loaded ahead – low-memory/ : /notes model (loaded for the meeting's questions|not loaded ahead – loaded)/)
       // the floating recorder shows the same answer, whatever window is in front
       await expect.poll(() => app.windows().some(p => p.url().includes('#widget'))).toBe(true)
       const widget = app.windows().find(p => p.url().includes('#widget'))!

@@ -21,8 +21,9 @@ function systemTrayTime(start: number, dated: boolean): string {
 }
 
 function iconPath(name = 'tray'): string {
-  // Briefcue's menu bar icons sit next to Yogurt's, named briefcue-tray*.png (the colour ones off a Mac stay Yogurt's)
-  if (briefcueBuild && name.startsWith('tray') && !name.startsWith('tray-color') && !name.startsWith('tray-recording')) name = `briefcue-${name}`
+  // Briefcue's tray icons sit next to Yogurt's, named briefcue-tray*.png: a Mac's template ones and the colour ones of
+  // Windows and Linux
+  if (briefcueBuild && name.startsWith('tray')) name = `briefcue-${name}`
   const candidates = [
     process.resourcesPath && join(process.resourcesPath, `${name}.png`),
     join(__dirname, `../../resources/${name}.png`),

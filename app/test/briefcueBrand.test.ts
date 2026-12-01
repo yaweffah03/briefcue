@@ -20,6 +20,10 @@ it.skipIf(process.platform !== 'darwin')('ships the Briefcue icon in every size,
   for (const s of [16, 24, 32, 48, 64, 128, 256, 512, 1024]) expect(size(`build/briefcue/icons/${s}x${s}.png`)).toEqual([s, s])
   expect(existsSync(join(app, 'build/briefcue/icon.icns'))).toBe(true)
   for (const name of ['tray', 'tray@2x', 'tray-titled', 'tray-titled@2x']) expect(size(`resources/briefcue-${name}.png`)).toEqual(size(`resources/${name}.png`))
+  // Windows and Linux: the colour ones, light and dark, recording or not
+  for (const kind of ['color', 'recording']) for (const look of ['', '-dark']) for (const scale of ['', '@2x'])
+    expect(size(`resources/briefcue-tray-${kind}${look}${scale}.png`)).toEqual(size(`resources/tray-${kind}${look}${scale}.png`))
+  expect(read('electron-builder.yml')).toContain('"briefcue-tray-color*.png", "briefcue-tray-recording*.png"')
   // the packaged app carries them next to Yogurt's, where tray.ts looks
   expect(read('electron-builder.yml')).toContain('"briefcue-tray*.png"')
 })

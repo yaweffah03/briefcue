@@ -29,7 +29,7 @@ it('ships the compact and titled Mac tray templates at both display scales', () 
 
 it("only Windows and Linux carry the colour tray icons (the Mac's package keeps its own files)", () => {
   const block = (name: string) => config.match(new RegExp(`^${name}:\\n((?:  .*\\n|\\n)*)`, 'm'))?.[1] ?? ''
-  for (const os of ['win', 'linux']) expect(block(os)).toContain('filter: ["tray-color*.png", "tray-recording*.png"]')
+  for (const os of ["win", "linux"]) expect(block(os)).toContain('filter: ["tray-color*.png", "tray-recording*.png", "briefcue-tray-color*.png", "briefcue-tray-recording*.png"]')
   expect(config.split(/^win:$/m)[0]).not.toContain('tray-color')
   for (const state of ['color', 'recording']) for (const theme of ['', '-dark']) for (const [scale, size] of [['', 16], ['@2x', 32]] as const) {
     const png = readFileSync(join(__dirname, '../resources', `tray-${state}${theme}${scale}.png`))

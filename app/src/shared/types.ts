@@ -1,4 +1,5 @@
 import type { BriefSettings, BriefUploadResult, CopilotAnswer, CopilotSources, CopilotState, MeetingPrep } from './liveBrief'
+import type { ModelInventory, RemoveModelResult } from './models'
 export type TranscriptionTiming = 'live' | 'after-call' | 'manual'
 export type SummaryTiming = 'after-call' | 'manual'
 import type { CompanionStatus } from './companion'
@@ -43,6 +44,10 @@ export type YogurtApi = {
   fake: boolean
   /** whether to show iPhone pairing in Settings */
   phone: boolean
+  models: {
+    list(): Promise<ModelInventory>
+    remove(id: string): Promise<RemoveModelResult>
+  }
   setup: {
     state(): Promise<SetupState>
     /** called with each change; returns the way to stop listening */
@@ -199,6 +204,7 @@ export type YogurtApi = {
   }
   /** Settings → iPhone: pairing the iPhone app with this computer over the local network; null when it isn't running */
   companion: {
+    openNetworkSettings(): Promise<void>
     status(): Promise<CompanionStatus | null>
     /** ok: false when it couldn't (the status says why when it knows: keychain, listen) */
     startPairing(): Promise<{ ok: boolean; status: CompanionStatus | null }>

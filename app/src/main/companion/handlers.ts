@@ -110,7 +110,7 @@ type Upload = { meeting: UploadMeeting; draft: PhoneDraft; file?: FileHandle; ba
 const AUDIO_TYPES: Record<string, string> = { 'audio/wav': '.wav', 'audio/mp4': '.m4a' }
 
 /** One phone's requests. `uploadDir` holds audio being received; it's emptied when the handlers are made. */
-export function createHandlers(d: HandlerDeps & { hello: () => Hello; uploadDir: string }) {
+export function createHandlers(d: HandlerDeps & { hello: (phoneModel?: unknown) => Hello; uploadDir: string }) {
   const uploads = new Map<string, Upload>()
   /** imports running now: a re-sent upload waits for its import to say whether the meeting really is in */
   const importing = new Map<string, Promise<void>>()
@@ -233,7 +233,7 @@ export function createHandlers(d: HandlerDeps & { hello: () => Hello; uploadDir:
       switch (msg.type) {
         case 'hello': {
           if (body.schema !== 1) throw new RequestError('schema')
-          return await ok({ ...d.hello(), epoch: changesSince(d.store, Number.MAX_SAFE_INTEGER, 1).epoch })
+          return await ok({ ...d.hello(body.phoneModel), epoch: changesSince(d.store, Number.MAX_SAFE_INTEGER, 1).epoch })
         }
         case 'pull': {
           const since = int(body.since ?? 0), limit = int(body.limit ?? 200, 1, 10_000)

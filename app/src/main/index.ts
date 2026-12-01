@@ -1,5 +1,6 @@
 import { createCalendarAlerts } from './calendarAlerts'
 import { hookLiveBrief } from './liveBriefIpc'
+import { createModelStorage, modelsInUse } from './models'
 import { importPhoneRecording } from './companion/phoneImport'
 import { loadWindowState, placeWindow, saveWindowState } from './windowState'
 import { trustSystemCertificates } from './systemCerts'
@@ -908,6 +909,12 @@ app.whenReady().then(() => {
     // unref'd: it never holds up quitting, so it needs no will-quit listener of its own
     memoryCheck.unref()
   }
+  const modelStorage = createModelStorage({ dir: modelsFolder(), catalog: loadCatalog({ bundled: bundledCatalog, licenses }),
+    activity: () => ({ ...setup.modelActivity(), inUse: modelsInUse(setup.installed(), model.loaded()), installed: setup.installed(), parakeetOff: !!parakeetOff() }),
+    ...(isFake() ? { sha256Override: 'FAKE' } : {}),
+  })
+  ipcMain.handle('models:list', () => modelStorage.list())
+  ipcMain.handle('models:remove', (event, id: unknown) => event.sender === win?.webContents ? modelStorage.remove(id) : 'failed')
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {
     await model.unload()
     remove()

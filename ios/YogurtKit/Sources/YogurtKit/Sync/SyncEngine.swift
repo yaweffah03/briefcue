@@ -19,6 +19,7 @@ public protocol SyncNetwork: AnyObject {
 @MainActor
 public final class LiveNetwork: SyncNetwork {
     private let browser: DesktopBrowser
+    private let phoneModel = phoneModelIdentifier()
     private var path: PathWatcher?
 
     public init(browser: DesktopBrowser = BonjourBrowser()) { self.browser = browser }
@@ -45,7 +46,7 @@ public final class LiveNetwork: SyncNetwork {
                 do { t = try await NWTransport.connect(to: endpoint) } catch SyncError.localNetworkDenied { throw SyncError.localNetworkDenied } catch { throw PairingError.unreachable }
                 defer { t.close() }
                 do {
-                    return try await pairExchange(t, code: code, phoneName: phoneName, phoneKey: phoneKey, phoneId: phoneId)
+                    return try await pairExchange(t, code: code, phoneName: phoneName, phoneKey: phoneKey, phoneId: phoneId, phoneModel: phoneModel)
                 } catch SyncError.remote("busy") where attempt < 3 {
                     try await Task.sleep(for: .milliseconds(1200))
                 } catch let e as PairingError {
@@ -62,7 +63,7 @@ public final class LiveNetwork: SyncNetwork {
         // a refused key counts only if every endpoint refused it
         try await eachEndpoint(at.endpoints, soft: { $0 as? SyncError == .unrecognised }) { endpoint in
             let t = try await NWTransport.connect(to: endpoint)
-            do { return try await NoiseSession.open(t, phone: phone, desktopKey: desktopKey, appVersion: appVersion) } catch {
+            do { return try await NoiseSession.open(t, phone: phone, desktopKey: desktopKey, appVersion: appVersion, phoneModel: phoneModel) } catch {
                 t.close()
                 throw error
             }

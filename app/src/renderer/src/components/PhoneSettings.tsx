@@ -1,5 +1,5 @@
 import { createElement, useEffect, useState } from 'react'
-import { Smartphone } from './Icons'
+import { Smartphone, TriangleAlert } from './Icons'
 import type { CompanionStatus } from '../../../shared/companion'
 import { language, t } from '../../../shared/i18n'
 
@@ -65,9 +65,16 @@ function PhoneSection() {
   const paired = status?.paired
   // the phone can't find this computer: say what to allow, in this computer's words
   const network = status?.error !== 'network' ? null
-    : <p role="alert" data-testid="phone-network" className="settings-description text-danger">{globalThis.window?.yogurt?.platform === 'darwin'
-      ? t("Your iPhone can't see this computer. Allow Local Network for Yogurt in System Settings → Privacy & Security.")
-      : t("Your iPhone can't see this computer. Allow Yogurt through your firewall on private networks.")}</p>
+    : <div role="alert" data-testid="phone-network" className="phone-network">
+      <TriangleAlert size={18} aria-hidden="true" />
+      <div className="phone-network-copy">
+        {globalThis.window?.yogurt?.platform === 'darwin' ? <>
+          <p className="phone-network-title">{t('Yogurt needs Local Network access')}</p>
+          <p className="phone-network-body">{t('Allow Yogurt in Local Network settings. If it isn’t listed, restart Yogurt.')}</p>
+          <button type="button" data-settings-item data-testid="phone-network-settings" className="workspace-button" onClick={() => void window.yogurt.companion.openNetworkSettings().catch(() => {})}>{t('Open Privacy & Security settings')}</button>
+        </> : <p>{t("Your iPhone can't see this computer. Allow Yogurt through your firewall on private networks.")}</p>}
+      </div>
+    </div>
   const notice = status?.error === 'keychain' ? t("Yogurt couldn't reach this computer's secure storage, so it can't pair right now.")
     : failed || status?.error === 'listen' ? t("Yogurt couldn't start pairing. Try again.")
     : status?.pairingClosed === 'tooMany' ? t('Too many wrong codes. Start pairing again.')
@@ -85,7 +92,6 @@ function PhoneSection() {
             <span>{pairing.code.slice(0, 3)}</span><span>{pairing.code.slice(3)}</span>
           </p>
           <p data-testid="phone-countdown" aria-live="off" className="settings-description">{t('Code works for {time}', { time: countdown(pairing.expiresAt - now) })}</p>
-          {network}
         </div>
         <button type="button" data-testid="phone-cancel" disabled={busy} onClick={() => void cancel()} className="workspace-button settings-action">{t('Cancel')}</button>
       </div>
@@ -100,7 +106,6 @@ function PhoneSection() {
               {status.connected ? t('Connected') : paired.lastSeen == null ? t('Not connected yet') : lastSeen(paired.lastSeen, now)}
             </p>}
           {status.error === 'listen' && <p role="alert" data-testid="phone-notice" className="settings-description text-danger">{t("Your iPhone can't reach this computer right now. Try restarting Yogurt.")}</p>}
-          {network}
         </div>
         {confirming ? <div className="flex shrink-0 gap-2">
           <button type="button" data-testid="phone-unpair-cancel" disabled={busy} onClick={() => setConfirming(false)} className="workspace-button">{t('Cancel')}</button>
@@ -116,7 +121,8 @@ function PhoneSection() {
         </div>
         {status?.error !== 'keychain' && pairButton}
       </div>}
-      <p className="settings-row settings-description">{t('Your iPhone talks to this computer only on the same Wi-Fi. Nothing goes through the internet.')}</p>
+      {network}
+      {(!paired || pairing) && <p data-testid="phone-wifi-note" className="settings-row settings-description">{t('Your iPhone talks to this computer only on the same Wi-Fi. Nothing goes through the internet.')}</p>}
     </div>
   </section>
 }

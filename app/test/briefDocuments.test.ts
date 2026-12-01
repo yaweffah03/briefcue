@@ -79,8 +79,8 @@ describe('storing meeting documents', () => {
     store.db.prepare('INSERT INTO live_briefs (meeting_id, name, text, zone) VALUES (?, ?, ?, ?)').run(m.id, 'old.md', 'Old brief.', 'Africa/Accra')
     const added = store.addBriefDocument(m.id, 'new.pdf', 'New document.')
     expect(store.briefDocuments(m.id)).toEqual([
-      { id: expect.any(Number), name: 'old.md', text: 'Old brief.' },
-      { id: added, name: 'new.pdf', text: 'New document.' },
+      { id: expect.any(Number), name: 'old.md', text: 'Old brief.', fromFolder: false, mtime: null },
+      { id: added, name: 'new.pdf', text: 'New document.', fromFolder: false, mtime: null },
     ])
     // moved once, and the time zone stays
     expect(store.briefDocuments(m.id)).toHaveLength(2)

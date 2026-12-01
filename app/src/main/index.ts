@@ -880,6 +880,7 @@ app.whenReady().then(() => {
   })
   copilotRef = copilot
   onMeetingStop(m => { copilot.stop(m.id); queue.stopLive(m.id) })
+  onMeetingStart(m => copilot.started(m.id))
   ipcMain.handle('setup:remove-upgrade', () => setup.removeUpgrade(remove => queue.enqueue(async () => {
     await model.unload()
     remove()

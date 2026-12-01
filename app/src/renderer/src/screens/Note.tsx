@@ -455,7 +455,7 @@ export function Note({ id, onTitleChange, at, folderSuggestion, onSource, onResu
               </div>
             )}
 
-          {!trashed && <LiveBrief key={id} id={id} recording={recording && !finishing} paused={!!m.paused} />}
+          {!trashed && <LiveBrief key={id} id={id} recording={recording && !finishing} paused={!!m.paused} prepared={m.state === 'prepared'} />}
 
           <div ref={primaryTabs} className="note-primary-tabs" data-summary-arriving={finishRequested && hasEnhanced && !reducedMotion}>
             <div role="tablist" aria-label={t('Meeting view')} className="contents">

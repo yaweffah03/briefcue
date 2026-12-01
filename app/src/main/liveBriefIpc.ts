@@ -1,7 +1,8 @@
 import { dialog, ipcMain, type BrowserWindow } from 'electron'
 import { basename } from 'node:path'
-import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefSettings, type BriefSource, type BriefUploadResult, type CopilotAnswer, type CopilotSources, type CopilotState } from '../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, validMeetingZone, type BriefSettings, type BriefSource, type BriefUploadResult, type CopilotAnswer, type CopilotSources, type CopilotState, type MeetingPrep } from '../shared/liveBrief'
 import { BRIEF_EXTENSIONS, readBriefFile } from './briefFiles'
+import { buildPrep, carryOver, eventSeries, syncFolder } from './meetingPrep'
 import { draftBriefAnswer, describeDraft } from './briefDraft'
 import { createBriefSearch, MEANING_WAIT_MS, type BriefDoc } from './briefSearch'
 import { combineSources, createTranscriptSearch } from './copilotSources'
@@ -55,13 +56,38 @@ export function hookLiveBrief(d: {
   }
   const main = (sender: Electron.WebContents) => sender === d.window()?.webContents
   /** each line of speech asks whether there is anything to answer from: read from the database once per change */
-  const docsCache = new Map<string, Array<BriefDoc & { id: number }>>()
+  const docsCache = new Map<string, Array<BriefDoc & { id: number; fromFolder: boolean }>>()
   const docs = (id: string) => {
     let list = docsCache.get(id)
     if (!list) docsCache.set(id, list = store.briefDocuments(id))
     return list
   }
   const changed = (id: string) => { docsCache.delete(id); search.prepare(id, docs(id)) }
+  const seriesOf = (meeting: NonNullable<ReturnType<Store['meeting']>>) => {
+    const key = eventSeries(meeting.eventId)
+    return key ? store.meetingsOfEventSeries(key, meeting.startedAt) : []
+  }
+  /** a meeting being opened or starting: documents carried over from its series, and its folder read again */
+  const preparing = new Map<string, Promise<void>>()
+  const prepareDocs = (id: string) => {
+    const running = preparing.get(id)
+    if (running) return running
+    const work = (async () => {
+      const meeting = store.meeting(id)
+      if (!meeting) return
+      const carried = carryOver(store, meeting, seriesOf(meeting))
+      const synced = await syncFolder(store, id)
+      if (carried) console.info(`Live brief: documents carried over from the series' meeting of ${new Date(carried.startedAt).toISOString().slice(0, 10)}`)
+      if (synced.missing) console.warn("Live brief: the meeting's folder can't be read; its documents are kept as they were")
+      if (carried || synced.added.length || synced.updated.length || synced.removed.length) changed(id)
+    })().catch(error => console.warn('Live brief: preparing documents failed', error)).finally(() => preparing.delete(id))
+    preparing.set(id, work)
+    return work
+  }
+  const settingsOf = (id: string): BriefSettings => {
+    const zone = store.briefZone(id)
+    return { docs: docs(id).map(doc => ({ id: doc.id, name: doc.name, ...(doc.fromFolder ? { fromFolder: true } : {}) })), zone: validMeetingZone(zone) ? zone : null, folder: store.briefFolder(id) }
+  }
   const recentSpeech = (id: string, live: string) => {
     const recent = store.segments(id, { last: 8 }).map(segment => segment.text).join('\n').slice(-1800)
     return [recent, live.slice(-700)].filter(Boolean).join('\n')
@@ -96,12 +122,46 @@ export function hookLiveBrief(d: {
     },
     send: d.send,
   })
-  ipcMain.handle('live-brief:get', (event, id: unknown): BriefSettings | null => {
+  ipcMain.handle('live-brief:get', async (event, id: unknown): Promise<BriefSettings | null> => {
     if (!main(event.sender) || !known(id)) return null
+    await prepareDocs(id)
     const list = docs(id)
     if (list.length) search.prepare(id, list)
-    const zone = store.briefZone(id)
-    return { docs: list.map(doc => ({ id: doc.id, name: doc.name })), zone: validMeetingZone(zone) ? zone : null }
+    return settingsOf(id)
+  })
+  ipcMain.handle('live-brief:prep', (event, id: unknown): MeetingPrep | null => {
+    if (!main(event.sender) || !known(id)) return null
+    const meeting = store.meeting(id)!
+    const carried = store.briefCarriedFrom(id)
+    const notes = (mid: string) => { const n = store.notes(mid); return n.enhanced?.trim() || n.mine.trim() }
+    return buildPrep({
+      meeting, series: seriesOf(meeting), recent: store.meetings({ before: meeting.startedAt, limit: 300 }),
+      own: new Set(store.ownEmails().map(e => e.toLowerCase())), notes,
+      carriedFrom: carried ? store.meeting(carried) ?? null : null, folder: store.briefFolder(id),
+    })
+  })
+  ipcMain.handle('live-brief:folder', async (event, id: unknown): Promise<BriefUploadResult> => {
+    const window = d.window()
+    const result: BriefUploadResult = { status: 'failed', saved: [], failed: [] }
+    if (event.sender !== window?.webContents || !known(id) || choosing) return result
+    choosing = true
+    try {
+      const { canceled, filePaths: [folder] } = await dialog.showOpenDialog(window, { title: 'Keep documents in step with a folder', properties: ['openDirectory'] })
+      if (canceled || !folder) return { ...result, status: 'cancelled' }
+      store.setBriefFolder(id, folder)
+      const synced = await syncFolder(store, id)
+      changed(id)
+      return { status: 'done', saved: [...synced.added, ...synced.updated], failed: synced.failed }
+    } catch { return result }
+    finally { choosing = false }
+  })
+  ipcMain.handle('live-brief:unfolder', (event, id: unknown) => {
+    if (!main(event.sender) || !known(id)) return false
+    store.setBriefFolder(id, null)
+    for (const doc of store.briefDocuments(id)) if (doc.fromFolder) store.removeBriefDocument(id, doc.id)
+    changed(id)
+    copilot.reset(id)
+    return true
   })
   ipcMain.handle('live-brief:upload', async (event, id: unknown): Promise<BriefUploadResult> => {
     const window = d.window()
@@ -163,5 +223,7 @@ export function hookLiveBrief(d: {
       typeof raw !== 'string' || !raw.trim() || raw.length > MAX_BRIEF_QUESTION) return null
     return copilot.ask(id, raw, typeof live === 'string' ? { live } : {})
   })
-  return { onSegment: copilot.onSegment, onPartial: copilot.onPartial, stop: copilot.stop }
+  return { onSegment: copilot.onSegment, onPartial: copilot.onPartial, stop: copilot.stop,
+    /** a meeting starts: its folder is read again, so the documents are the latest */
+    started: (id: string) => { void prepareDocs(id) } }
 }

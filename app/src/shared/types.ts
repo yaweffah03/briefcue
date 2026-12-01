@@ -1,4 +1,4 @@
-import type { BriefSettings, BriefUploadResult, CopilotAnswer, CopilotSources, CopilotState } from './liveBrief'
+import type { BriefSettings, BriefUploadResult, CopilotAnswer, CopilotSources, CopilotState, MeetingPrep } from './liveBrief'
 export type TranscriptionTiming = 'live' | 'after-call' | 'manual'
 export type SummaryTiming = 'after-call' | 'manual'
 import type { CompanionStatus } from './companion'
@@ -83,6 +83,12 @@ export type YogurtApi = {
     /** choose documents to add (several at once); one with the same name as one there replaces it */
     upload(id: string): Promise<BriefUploadResult>
     remove(id: string, docId: number): Promise<boolean>
+    /** keep the meeting's documents in step with a folder (chosen here); its files come in now and whenever the meeting opens or starts */
+    chooseFolder(id: string): Promise<BriefUploadResult>
+    /** stop: the folder's documents go, those added by hand stay */
+    forgetFolder(id: string): Promise<boolean>
+    /** before the meeting: who is coming, what the meeting before it came to */
+    prep(id: string): Promise<MeetingPrep | null>
     setZone(id: string, zone: string | null): Promise<boolean>
     /** a typed question; the answer then comes as copilot state, with its draft as it is written */
     ask(id: string, question: string, live?: string): Promise<CopilotAnswer | null>

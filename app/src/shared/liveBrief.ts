@@ -1,4 +1,4 @@
-export type BriefSettings = { docs: BriefDocument[]; zone: string | null }
+export type BriefSettings = { docs: BriefDocument[]; zone: string | null; folder: string | null }
 /**
  * heading: the headings above the passage, as a plain label (" › " between levels); never part of the quote.
  * doc: the document it is from, when the meeting has documents (answers saved before have the brief's name instead).
@@ -18,8 +18,18 @@ export type BriefSource = {
 }
 /** what the copilot answers from besides the meeting's documents */
 export type CopilotSources = { transcript: boolean; meetings: boolean }
-/** a document attached to a meeting */
-export type BriefDocument = { id: number; name: string }
+/** a document attached to a meeting; fromFolder: kept in step with the meeting's folder */
+export type BriefDocument = { id: number; name: string; fromFolder?: boolean }
+/**
+ * Before a meeting: who is coming (and when each was last met), the meeting before it (same series, else the same
+ * people) with its next steps, and where its documents came from.
+ */
+export type MeetingPrep = {
+  people: Array<{ name: string; email: string | null; lastMet: number | null }>
+  last: { meetingId: string; title: string; startedAt: number; how: 'series' | 'people'; nextSteps: string[] } | null
+  carriedFrom: { meetingId: string; title: string; startedAt: number } | null
+  folder: string | null
+}
 export type BriefAnswer = { question: string; name: string; sources: BriefSource[]; entryId: number | null; canDraft: boolean }
 export type BriefDraft = { text: string; citations: number[] }
 export type SavedBriefAnswer = Pick<BriefAnswer, 'question' | 'name' | 'sources'> & { id: number; draft: BriefDraft | null }

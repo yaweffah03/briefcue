@@ -66,7 +66,7 @@ describe('backup merge', () => {
     from.addBriefDocument(m.id, 'pilot.md', 'The budget is €12,500.')
     mergeBackup(into.db, from.db)
     expect(into.briefAnswers(m.id)).toEqual([{ id: expect.any(Number), ...answer, draft }])
-    expect(into.briefDocuments(m.id)).toEqual([{ id: expect.any(Number), name: 'pilot.md', text: 'The budget is €12,500.' }])
+    expect(into.briefDocuments(m.id)).toEqual([{ id: expect.any(Number), name: 'pilot.md', text: 'The budget is €12,500.', fromFolder: false, mtime: null }])
   })
 
   it('a backup from when voices had letters: its lines of the other side come in as Them', () => {

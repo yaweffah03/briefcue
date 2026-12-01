@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react'
-import { MAX_BRIEF_QUESTION, sourceLabel, sourceParts, type BriefSettings, type BriefUpload, type BriefUploadResult, type CopilotSources, type CopilotState } from '../../../shared/liveBrief'
+import { MAX_BRIEF_QUESTION, sourceLabel, sourceParts, type BriefSettings, type BriefUpload, type BriefUploadResult, type CopilotSources, type CopilotState, type MeetingPrep } from '../../../shared/liveBrief'
 import { language, t } from '../../../shared/i18n'
 
 const zones = [...new Set(['Africa/Accra', 'UTC', ...Intl.supportedValuesOf('timeZone')])].sort()
@@ -32,7 +32,29 @@ function MeetingClocks({ zone }: { zone: string }) {
   </div>
 }
 
-export function LiveBrief({ id, recording, paused }: { id: string; recording: boolean; paused: boolean }) {
+const day = (at: number) => new Intl.DateTimeFormat(language(), { day: 'numeric', month: 'short' }).format(at)
+const folderName = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? path
+
+/** Before the meeting: who is coming, the meeting before it and its next steps, where the documents came from. */
+function MeetingPrepCard({ prep }: { prep: MeetingPrep }) {
+  if (!prep.people.length && !prep.last && !prep.carriedFrom) return null
+  return <div className="live-brief-prep" data-testid="meeting-prep" role="group" aria-label={'Before the meeting'}>
+    {prep.people.length > 0 && <p><strong>{"Who's coming"}</strong>{' '}
+      {prep.people.map((p, i) => <span key={p.email ?? p.name}>{i > 0 && ', '}{p.name}{' '}
+        <span className="text-muted">({p.lastMet ? `last met ${day(p.lastMet)}` : 'first meeting'})</span></span>)}
+    </p>}
+    {prep.last && <div>
+      <p><strong>{'Last time'}</strong>{' '}
+        <button type="button" className="live-brief-link" onClick={() => window.yogurt.nav.go(`/note/${prep.last!.meetingId}`)}>{prep.last.title} · {day(prep.last.startedAt)}</button>
+        {prep.last.how === 'people' && <span className="text-muted">{' (with the same people)'}</span>}</p>
+      {prep.last.nextSteps.length ? <ul aria-label={'Next steps from last time'}>{prep.last.nextSteps.map(step => <li key={step}>{step}</li>)}</ul>
+        : <p className="text-muted">{'No next steps were noted.'}</p>}
+    </div>}
+    {prep.carriedFrom && <p className="text-muted">{`Documents carried over from ${prep.carriedFrom.title} · ${day(prep.carriedFrom.startedAt)}.`}</p>}
+  </div>
+}
+
+export function LiveBrief({ id, recording, paused, prepared = false }: { id: string; recording: boolean; paused: boolean; prepared?: boolean }) {
   const panel = useId()
   const [open, setOpen] = useState<boolean | undefined>(undefined)
   const [settings, setSettings] = useState<BriefSettings | null>(null)
@@ -40,10 +62,13 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [question, setQuestion] = useState('')
+  const [prep, setPrep] = useState<MeetingPrep | null>(null)
 
   useEffect(() => {
     let active = true
+    // documents first (carried over from the series, a folder read again), then what the prep says about them
     void window.yogurt.liveBrief.get(id).then(value => { if (active) setSettings(value) }, () => { if (active) setError('Could not load the meeting documents.') })
+      .then(() => window.yogurt.liveBrief.prep(id)).then(value => { if (active) setPrep(value) }, () => {})
     // questions are heard and answered in the background; this shows the latest
     void window.yogurt.liveBrief.state(id).then(value => { if (active && value) setCopilot(value) })
     const off = window.yogurt.liveBrief.onState(value => { if (value.meetingId === id) setCopilot(value) })
@@ -75,6 +100,24 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
     } catch { setError('Could not add documents. Try again.') }
     finally { setBusy(false) }
   }
+  const useFolder = async () => {
+    setBusy(true); setError('')
+    try {
+      const result = await window.yogurt.liveBrief.chooseFolder(id)
+      if (result.status === 'done') setSettings(await window.yogurt.liveBrief.get(id))
+      if (result.failed.length) setError(uploadProblems(result))
+      else if (result.status === 'failed') setError('Could not use this folder. Try again.')
+    } catch { setError('Could not use this folder. Try again.') }
+    finally { setBusy(false) }
+  }
+  const stopFolder = async () => {
+    setBusy(true); setError('')
+    try {
+      if (!await window.yogurt.liveBrief.forgetFolder(id)) throw new Error('not stopped')
+      setSettings(await window.yogurt.liveBrief.get(id))
+    } catch { setError('Could not stop using the folder. Try again.') }
+    finally { setBusy(false) }
+  }
   const removeDocument = async (docId: number) => {
     setBusy(true); setError('')
     try {
@@ -94,7 +137,8 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
   }
 
   const docs = settings?.docs ?? []
-  const shown = open ?? ((recording && !!docs.length) || !!result)
+  const hasPrep = !!prep && (prep.people.length > 0 || !!prep.last || !!prep.carriedFrom)
+  const shown = open ?? ((recording && !!docs.length) || !!result || (prepared && (hasPrep || !!docs.length)))
   return <section className="live-brief" aria-label={'Meeting copilot'}>
     <div className="live-brief-bar">
       <button type="button" className="workspace-button" aria-expanded={shown} aria-controls={panel}
@@ -104,12 +148,17 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
       {settings?.zone && <MeetingClocks zone={settings.zone} />}
     </div>
     <div id={panel} hidden={!shown} className="live-brief-panel">
+      {prep && <MeetingPrepCard prep={prep} />}
       <div className="live-brief-bar">
         <div className="live-brief-file">
           <button className="workspace-button" type="button" disabled={busy || docs.length >= 10} onClick={() => void addDocuments()}>
             {'Add documents'}
           </button>
-          {!docs.length && <span>{'Text, Markdown, PDF or Word'}</span>}
+          {settings?.folder ? <>
+            <span title={settings.folder}>{`Folder: ${folderName(settings.folder)}`}</span>
+            <button className="workspace-button" type="button" disabled={busy} onClick={() => void stopFolder()}>{'Stop syncing'}</button>
+          </> : <button className="workspace-button" type="button" disabled={busy} onClick={() => void useFolder()}>{'Use a folder'}</button>}
+          {!docs.length && !settings?.folder && <span>{'Text, Markdown, PDF or Word'}</span>}
         </div>
         <label>{'Guest time zone'}
           <select value={settings?.zone ?? ''} disabled={busy || !settings} onChange={event => void changeZone(event.currentTarget.value)}>
@@ -120,9 +169,10 @@ export function LiveBrief({ id, recording, paused }: { id: string; recording: bo
         </label>
       </div>
       {docs.length > 0 && <ul className="live-brief-docs" aria-label={'Meeting documents'}>
-        {docs.map(doc => <li key={doc.id}>
+        {docs.map(doc => <li key={doc.id} data-from-folder={doc.fromFolder || undefined}>
           <span title={doc.name}>{doc.name}</span>
-          <button className="workspace-button" type="button" disabled={busy} aria-label={`Remove ${doc.name}`} onClick={() => void removeDocument(doc.id)}>{'Remove'}</button>
+          {doc.fromFolder ? <span className="text-muted">{'from folder'}</span>
+            : <button className="workspace-button" type="button" disabled={busy} aria-label={`Remove ${doc.name}`} onClick={() => void removeDocument(doc.id)}>{'Remove'}</button>}
         </li>)}
       </ul>}
       <fieldset className="live-brief-sources">

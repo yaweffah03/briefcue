@@ -293,6 +293,14 @@ export class Store {
       name TEXT NOT NULL,
       text TEXT NOT NULL,
       added_at INTEGER NOT NULL)`)
+    // a document read from the meeting's folder (kept in step with it), with the file's modification time
+    const docCols = (this.db.prepare('PRAGMA table_info(live_brief_docs)').all() as Row[]).map(c => String(c.name))
+    if (!docCols.includes('from_folder')) this.db.exec('ALTER TABLE live_brief_docs ADD COLUMN from_folder INTEGER NOT NULL DEFAULT 0')
+    if (!docCols.includes('mtime')) this.db.exec('ALTER TABLE live_brief_docs ADD COLUMN mtime INTEGER')
+    // the folder a meeting's documents come from, and the meeting of its series they were carried over from
+    const briefCols = (this.db.prepare('PRAGMA table_info(live_briefs)').all() as Row[]).map(c => String(c.name))
+    if (!briefCols.includes('folder')) this.db.exec('ALTER TABLE live_briefs ADD COLUMN folder TEXT')
+    if (!briefCols.includes('carried_from')) this.db.exec('ALTER TABLE live_briefs ADD COLUMN carried_from TEXT')
     this.db.exec(`CREATE TABLE IF NOT EXISTS live_brief_answers (
       id INTEGER PRIMARY KEY,
       meeting_id TEXT NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
@@ -596,19 +604,44 @@ export class Store {
   }
 
   /** the meeting's documents, oldest first; a brief saved before there could be several becomes the first */
-  briefDocuments(id: string): Array<{ id: number; name: string; text: string }> {
+  briefDocuments(id: string): Array<{ id: number; name: string; text: string; fromFolder: boolean; mtime: number | null }> {
     const old = this.db.prepare('SELECT name, text FROM live_briefs WHERE meeting_id = ? AND name IS NOT NULL AND text IS NOT NULL').get(id) as
       { name: string; text: string } | undefined
     if (old) {
       this.db.prepare('INSERT INTO live_brief_docs (meeting_id, name, text, added_at) VALUES (?, ?, ?, 0)').run(id, old.name, old.text)
       this.db.prepare('UPDATE live_briefs SET name = NULL, text = NULL WHERE meeting_id = ?').run(id)
     }
-    return (this.db.prepare('SELECT id, name, text FROM live_brief_docs WHERE meeting_id = ? ORDER BY added_at, id').all(id) as Row[])
-      .map(row => ({ id: Number(row.id), name: String(row.name), text: String(row.text) }))
+    return (this.db.prepare('SELECT id, name, text, from_folder, mtime FROM live_brief_docs WHERE meeting_id = ? ORDER BY added_at, id').all(id) as Row[])
+      .map(row => ({ id: Number(row.id), name: String(row.name), text: String(row.text), fromFolder: !!row.from_folder, mtime: row.mtime == null ? null : Number(row.mtime) }))
   }
 
-  addBriefDocument(id: string, name: string, text: string): number {
-    return Number(this.db.prepare('INSERT INTO live_brief_docs (meeting_id, name, text, added_at) VALUES (?, ?, ?, ?)').run(id, name, text, Date.now()).lastInsertRowid)
+  addBriefDocument(id: string, name: string, text: string, o: { fromFolder?: boolean; mtime?: number } = {}): number {
+    return Number(this.db.prepare('INSERT INTO live_brief_docs (meeting_id, name, text, added_at, from_folder, mtime) VALUES (?, ?, ?, ?, ?, ?)')
+      .run(id, name, text, Date.now(), Number(!!o.fromFolder), o.mtime ?? null).lastInsertRowid)
+  }
+
+  /** the folder whose documents the meeting keeps in step with, or null */
+  briefFolder(id: string): string | null {
+    return ((this.db.prepare('SELECT folder FROM live_briefs WHERE meeting_id = ?').get(id) as { folder: string | null } | undefined)?.folder) ?? null
+  }
+  setBriefFolder(id: string, folder: string | null) {
+    this.db.prepare(`INSERT INTO live_briefs (meeting_id, folder) VALUES (?, ?)
+      ON CONFLICT(meeting_id) DO UPDATE SET folder = excluded.folder`).run(id, folder)
+  }
+  /** the earlier meeting of the series its documents came from; set once, so removing them all never brings them back */
+  briefCarriedFrom(id: string): string | null {
+    return ((this.db.prepare('SELECT carried_from FROM live_briefs WHERE meeting_id = ?').get(id) as { carried_from: string | null } | undefined)?.carried_from) ?? null
+  }
+  setBriefCarriedFrom(id: string, from: string) {
+    this.db.prepare(`INSERT INTO live_briefs (meeting_id, carried_from) VALUES (?, ?)
+      ON CONFLICT(meeting_id) DO UPDATE SET carried_from = excluded.carried_from`).run(id, from)
+  }
+
+  /** meetings of a calendar series before a time, newest first: their event ids start with the series' */
+  meetingsOfEventSeries(series: string, before: number, limit = 20): Meeting[] {
+    const like = series.replace(/[\\%_]/g, c => `\\${c}`)
+    return (this.db.prepare(`SELECT * FROM meetings WHERE trashed_at IS NULL AND started_at < ? AND (event_id LIKE ? ESCAPE '\\' OR event_id LIKE ? ESCAPE '\\')
+      ORDER BY started_at DESC LIMIT ?`).all(before, `${like}:%`, `${like}|%`, limit) as Row[]).map(r => this.readMeeting(r))
   }
 
   removeBriefDocument(id: string, docId: number): boolean {

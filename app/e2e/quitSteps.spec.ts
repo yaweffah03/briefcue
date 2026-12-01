@@ -21,3 +21,45 @@ test('quitting logs each step and closes; starting adds no warning about quit li
   expect(out).not.toContain('closing anyway')
   expect(out).not.toContain('MaxListenersExceededWarning')
 })
+
+async function launchApp() {
+  const profile = mkdtempSync(join(tmpdir(), 'yogurt-quit-page-'))
+  const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: profile } })
+  const log = { out: '' }
+  const proc = app.process()
+  proc.stdout?.on('data', d => { log.out += d }); proc.stderr?.on('data', d => { log.out += d })
+  const page = await app.firstWindow()
+  await expect(page.getByTestId('home')).toBeVisible()
+  return { app, proc, log }
+}
+const stopPage = (app: Awaited<ReturnType<typeof launchApp>>['app']) => app.evaluate(({ BrowserWindow }) => {
+  const w = BrowserWindow.getAllWindows().find(w => !w.webContents.getURL().includes('#'))!
+  w.hide(); w.webContents.forcefullyCrashRenderer()
+})
+
+test("the window's page stopping while hidden is logged and loaded again, so the window never opens blank", async () => {
+  const { app, proc, log } = await launchApp()
+  await stopPage(app)
+  await expect.poll(() => log.out).toMatch(/APP the window's page stopped: \w+/)
+  await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => !w.webContents.getURL().includes('#') && !w.webContents.isCrashed() && !w.webContents.isLoading()))).toBe(true)
+  const exited = new Promise<void>(r => proc.once('exit', () => r()))
+  await app.evaluate(({ app }) => { setTimeout(() => app.quit(), 10) }).catch(() => {})
+  await exited
+  expect(log.out).not.toContain('edits not saved')
+})
+
+test("a page that stays stopped doesn't hold up quitting: nothing is left there to save, so nothing is asked", async () => {
+  const { app, proc, log } = await launchApp()
+  // it is loaded again three times; the fourth time it stays stopped
+  for (let i = 1; i <= 4; i++) {
+    await stopPage(app)
+    await expect.poll(() => (log.out.match(/APP the window's page stopped/g) ?? []).length).toBe(i)
+    if (i < 4) await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some(w => !w.webContents.getURL().includes('#') && !w.webContents.isCrashed() && !w.webContents.isLoading()))).toBe(true)
+  }
+  const exited = new Promise<number>(r => proc.once('exit', () => r(Date.now())))
+  const started = Date.now()
+  await app.evaluate(({ app }) => { setTimeout(() => app.quit(), 10) }).catch(() => {})
+  expect(await exited - started).toBeLessThan(4000)
+  expect(log.out).toContain("the window's page had stopped; nothing of it to save")
+  expect(log.out).not.toContain('edits not saved')
+})

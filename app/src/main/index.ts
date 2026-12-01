@@ -230,6 +230,17 @@ function createWindow() {
   win.on('minimize', visibilityChanged)
   win.on('restore', visibilityChanged)
   win.on('closed', () => { win = undefined; visibilityChanged() })
+  // the page's process ending (it did, unseen, while the window was hidden): logged with why, and the page loaded again
+  // so the window never opens blank. A few times at most, so a page that keeps failing doesn't loop.
+  const reloads: number[] = []
+  win.webContents.on('render-process-gone', (_e, gone) => {
+    console.warn(`APP the window's page stopped: ${gone.reason} (exit code ${gone.exitCode})`)
+    const w = win, now = Date.now()
+    while (reloads.length && now - reloads[0] > 10 * 60_000) reloads.shift()
+    if (!w || w.isDestroyed() || allowQuit || reloads.length >= 3) return
+    reloads.push(now)
+    w.webContents.reload()
+  })
   // a page still loading misses a go-to sent to it: tell it again once it is up
   win.webContents.on('did-finish-load', () => { if (route) win?.webContents.send('nav:go', route, resumeRequested) })
   presentMain()
@@ -1218,6 +1229,8 @@ app.whenReady().then(() => {
   const flushRenderer = (): Promise<boolean> => {
     const window = win
     if (!window || window.isDestroyed() || window.webContents.isLoadingMainFrame()) return Promise.resolve(true)
+    // the page's process is gone: nothing is left there to save, and nothing would answer (a quit then waited forever)
+    if (window.webContents.isCrashed()) { console.warn('APP quit: the window\'s page had stopped; nothing of it to save'); return Promise.resolve(true) }
     const token = ++flushToken
     return new Promise((resolve) => {
       const done = (saved: boolean) => { clearTimeout(timer); ipcMain.removeListener('notes:flushed', heard); resolve(saved) }
@@ -1276,7 +1289,9 @@ app.whenReady().then(() => {
         const options = { type: 'warning' as const, title: t("Yogurt couldn't finish saving"),
           message: t("Yogurt couldn't finish saving"), detail: t('Return to your notes to try again. Quitting now may discard your latest changes.'),
           buttons: [t('Return to notes'), t('Quit without saving')], defaultId: 0, cancelId: 0, noLink: true }
-        const answer = win && !win.isDestroyed() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
+        // a question on a hidden window is a sheet nobody sees, and the quit waits on it forever: the window comes up first
+        if (win && !win.isDestroyed() && (!win.isVisible() || win.isMinimized())) showMain()
+        const answer = win && !win.isDestroyed() && win.isVisible() ? await dialog.showMessageBox(win, options) : await dialog.showMessageBox(options)
         if (answer.response !== 1) {
           const id = notes.pendingDraftId()
           if (id) goTo(`/note/${id}`); else showMain()

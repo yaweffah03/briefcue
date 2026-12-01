@@ -63,3 +63,25 @@ test("a page that stays stopped doesn't hold up quitting: nothing is left there 
   expect(log.out).toContain("the window's page had stopped; nothing of it to save")
   expect(log.out).not.toContain('edits not saved')
 })
+
+test('a quit the window calls off is over: its deadline goes with it, and Briefcue carries on', async () => {
+  const profile = mkdtempSync(join(tmpdir(), 'yogurt-quit-off-'))
+  const app = await electron.launch({ args: [join(import.meta.dirname, '../out/main/index.js')], env: { ...process.env, YOGURT_FAKE: '1', YOGURT_USER_DATA: profile, YOGURT_FAKE_QUIT_DEADLINE_MS: '1500' } })
+  let out = ''
+  const proc = app.process()
+  proc.stdout?.on('data', d => { out += d }); proc.stderr?.on('data', d => { out += d })
+  let exited = false
+  proc.once('exit', () => { exited = true })
+  try {
+    const page = await app.firstWindow()
+    await expect(page.getByTestId('home')).toBeVisible()
+    // the page refuses to unload once, as a page with unsaved work does: the quit is called off
+    await page.evaluate(() => { let once = true; window.addEventListener('beforeunload', e => { if (once) { once = false; e.preventDefault(); e.returnValue = '' } }) })
+    await app.evaluate(({ app }) => { setTimeout(() => app.quit(), 10) })
+    await expect.poll(() => out).toMatch(/APP quit: closing after \d+ ms/)
+    await new Promise(r => setTimeout(r, 4000))
+    expect(out).not.toContain('closing anyway')
+    expect(exited).toBe(false)
+    await expect(page.getByTestId('home')).toBeVisible()
+  } finally { if (!exited) await app.close() }
+})

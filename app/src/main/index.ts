@@ -946,6 +946,8 @@ app.whenReady().then(() => {
     changed: () => { win?.webContents.send('meetings:changed'); void indexer.schedule() },
   })
   let finishing = false, discardUnsaved = false
+  /** the quit under way: its deadline must go if the quit is called off */
+  let quitSteps: ReturnType<typeof createQuitSteps> | undefined
   busyNow = () => !!activeMeeting() || queue.busy() || setup.state.phase === 'checking' || setup.state.phase === 'downloading'
   const savedTranscriptions = createSavedTranscriptions({
     store, ready: () => !!setup.installed()?.asr, recording: () => !!activeMeeting() || !!resumingId || finishing, live: transcriptOpen,
@@ -1254,6 +1256,8 @@ app.whenReady().then(() => {
   // Flush the last keystroke and retained drafts before the existing recording/transcription shutdown.
   const resumeEditing = () => {
     finishing = false; allowQuit = false; discardUnsaved = false; sessionEnding = false
+    // the quit's deadline goes with it: Briefcue carries on (it once closed a called-off quit 90 s later)
+    quitSteps?.disarm(); quitSteps = undefined
     // a quit called off: the next one is the person's only if they ask again (#147)
     quitCalledOff()
     uploads.resume(); savedTranscriptions.resume()
@@ -1276,7 +1280,7 @@ app.whenReady().then(() => {
     console.info('APP quitting')
      savedTranscriptions.shutdown()
     // each step logged with its time; once the edits are safe, a deadline so a hang never keeps Briefcue half-quit
-    const steps = createQuitSteps({ exit: () => {
+    const steps = quitSteps = createQuitSteps({ deadlineMs: isFake() && process.env.YOGURT_FAKE_QUIT_DEADLINE_MS ? Number(process.env.YOGURT_FAKE_QUIT_DEADLINE_MS) : undefined, exit: () => {
       // app.exit skips will-quit: its clean-up (speech servers, helpers, the quit marker) runs here first
       try { app.emit('will-quit', { preventDefault() {} }) } catch (err) { console.error('quit clean-up failed', err) }
       app.exit(0)

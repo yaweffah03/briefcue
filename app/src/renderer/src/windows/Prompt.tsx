@@ -9,15 +9,9 @@ export function Prompt() {
   const [view, setView] = useState<PromptView | null>(null)
   const [hovered, setHovered] = useState(false)
   const [focused, setFocused] = useState(false)
-  const [countdown, setCountdown] = useState(0)
+  // The Take notes card waits for an answer: closing by itself would count as "Not now" for the whole call, and a card
+  // that goes after a few seconds is easy to miss while joining. It goes when the call does.
   useEffect(() => { void window.yogurt.prompt.state().then(setView) }, [])
-  useEffect(() => {
-    if (view?.kind !== 'start' || hovered || focused) return
-    // The bar and dismissal both restart after the person finishes interacting.
-    setCountdown(cycle => cycle + 1)
-    const timer = setTimeout(() => window.yogurt.prompt.act('close'), 12_000)
-    return () => clearTimeout(timer)
-  }, [view, hovered, focused])
   if (!view) return <div className="h-full bg-bg" />
 
   const start = view.kind === 'start'
@@ -26,7 +20,6 @@ export function Prompt() {
     <div data-testid="prompt" data-kind={view.kind} data-paused={hovered || focused} className="call-prompt"
       onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)}
       onFocusCapture={() => setFocused(true)} onBlurCapture={e => { if (!e.currentTarget.contains(e.relatedTarget)) setFocused(false) }}>
-      {start && <span key={countdown} data-testid="prompt-countdown" className="call-prompt-countdown" aria-hidden="true" />}
       <div className="call-prompt-heading">
         <AppIcon className="call-prompt-icon" />
         <div className="min-w-0 flex-1">

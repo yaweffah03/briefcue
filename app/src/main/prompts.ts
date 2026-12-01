@@ -89,7 +89,10 @@ export function createPrompts(d: {
     // hidden in tests so no window pops up; the page still runs
     if (!BACKGROUND) card.once('ready-to-show', () => card?.showInactive())
     notice?.n?.close(); notice = null
-    if (!d.windowVisible()) {
+    // A call starting is said out loud, whatever is on screen: the card alone is easy to miss while joining the call.
+    // Asking to stop stays quiet, and only says it while nothing of Yogurt is on screen.
+    const start = v.kind === 'start'
+    if (start || !d.windowVisible()) {
       const title = v.kind === 'start' ? t('Take notes?') : t('Stop recording?')
       const body = v.title || (v.kind === 'start' && v.app ? t('{app} call', { app: v.app }) : '')
       // clicking it says yes, for this card only (a newer card has its own)
@@ -98,7 +101,7 @@ export function createPrompts(d: {
       notice = { title, body, click }
       // test runs show none: the click is made through the fake hooks
       if (!BACKGROUND && Notification.isSupported()) {
-        const n = new Notification({ title, body, silent: true })
+        const n = new Notification({ title, body, silent: !start })
         n.on('click', click)
         n.show()
         notice.n = n

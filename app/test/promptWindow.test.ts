@@ -16,7 +16,8 @@ vi.mock('electron', () => ({
   Notification: class {
     static isSupported() { return true }
     close = vi.fn(); show = vi.fn(); listeners = new Map<string, () => void>()
-    constructor() { state.notices.push(this) }
+    options: any
+    constructor(options: any) { this.options = options; state.notices.push(this) }
     on(event: string, fn: () => void) { this.listeners.set(event, fn) }
   },
   nativeTheme: {
@@ -40,6 +41,30 @@ it('gives both prompts the same compact frame and top-right placement', () => {
   expect(state.windows[0].options).toMatchObject({width:381,height:60,x:803,y:12,focusable:false,backgroundColor:'#FFFFFF'})
   prompts.askStop({id:'meeting',title:'Design review'} as any)
   expect(state.windows[1].options).toMatchObject({width:381,height:60,x:803,y:12,focusable:true})
+})
+it('a call starting is also said by a notification with a sound, even with the window open; asking to stop stays quiet', async () => {
+  // the window is open (as in beforeEach): the start still notifies, out loud
+  prompts.offer({key:'call',app:'Safari',title:''} as any)
+  expect(state.notices).toHaveLength(1)
+  expect(state.notices[0].options).toMatchObject({ title: 'Take notes?', body: 'Safari call', silent: false })
+  expect(state.notices[0].show).toHaveBeenCalledOnce()
+  // its click says yes
+  const takeNotes = vi.fn()
+  prompts.hide()
+  const { createPrompts } = await import('../src/main/prompts')
+  const open = createPrompts({ windowVisible:()=>true,takeNotes,stop:vi.fn(),dismissed:vi.fn(),keepGoing:vi.fn(),dismissStop:vi.fn(),open:vi.fn()})
+  open.offer({key:'call',app:'Zoom',title:'Design review'} as any)
+  state.notices.at(-1).listeners.get('click')!()
+  expect(takeNotes).toHaveBeenCalledWith(expect.objectContaining({ key: 'call' }))
+  // the stop card, window open: no notification; window away: a silent one
+  const before = state.notices.length
+  open.askStop({id:'meeting',title:'Design review'} as any)
+  expect(state.notices).toHaveLength(before)
+  open.hide()
+  const away = createPrompts({ windowVisible:()=>false,takeNotes:vi.fn(),stop:vi.fn(),dismissed:vi.fn(),keepGoing:vi.fn(),dismissStop:vi.fn(),open:vi.fn()})
+  away.askStop({id:'meeting',title:'Design review'} as any)
+  expect(state.notices.at(-1).options).toMatchObject({ title: 'Stop recording?', silent: true })
+  away.hide()
 })
 it("a Mac's Take notes card is a non-activating panel, so its X never brings Yogurt forward; Windows and Linux make it a tool window that never takes focus", async () => {
   prompts.offer({key:'call',app:'Zoom',title:''} as any)
